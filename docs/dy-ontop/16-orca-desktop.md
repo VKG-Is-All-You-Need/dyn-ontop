@@ -58,6 +58,8 @@ Agent 可按现有权限生成配置草稿、查询本体、预览导入、编�
 
 Studio 使用自己的应用标识、配置、项目和缓存。Windows 的设置、会话、快捷键和 MCP 配置位于 `%APPDATA%\Dy-Ontop Studio`，后台运行库位于 `%LOCALAPPDATA%\Dy-Ontop Studio`。Linux 的安装目录为 `/opt/dyontop-studio`（包名 `dyontop-studio`），设置位于 `${XDG_CONFIG_HOME:-~/.config}/Dy-Ontop Studio`，示例和项目默认位于 `${XDG_DATA_HOME:-~/.local/share}/dyontop-studio`。Studio 内部 MCP 注册表位于 `<profile>/mcp-servers/.dyontop/bot-tools.json`（首次启动自动迁移 Studio 自己配置目录下的旧 `.orca` 子目录，不触碰宿主 `~/.orca`）。CLI 启动、账户复用和 MCP 配置限定在 Studio 及其工作区，不注入 `ORCA_*` 或 `orca` `PATH` shim，原版 Orca 可并行运行。
 
+Chat 中的 Codex 沿用本机 `~/.codex` 的登录。Codex CLI 会在该目录新增自己的会话、数据库和缓存。Studio 不修改其中已有的配置、`AGENTS.md`、个人 Skill 和旧会话，桌面验收逐文件核对。
+
 ## 构建方式
 
 Windows 打包使用 MSVC 和 Rust 的 `x86_64-pc-windows-msvc` 工具链，重建随包提供的命令行启动器 `dyontop-studio-cli.exe`。固定版本和各平台原始安装包的校验值记录在 [upstream.json](../../build/distribution/src/desktop-shell/upstream.json)。[上游补丁](../../build/distribution/src/desktop-shell/upstream-orca.patch)接入 Studio 工作台并设置完全隔离的应用身份、进程命名、数据目录与环境变量防火墙。Bot、会话恢复和模型选择继续由上游原生实现提供。
@@ -69,7 +71,7 @@ git -C "$orca_source" apply "$PWD/build/distribution/src/desktop-shell/upstream-
 cp build/distribution/src/desktop/studio-icon.png "$orca_source/resources/dyontop-studio.png"
 mkdir -p "$orca_source/src/renderer/src/components/dyontop"
 (cd build/distribution/src/desktop-shell/renderer && find . -type f \( -name '*.ts' -o -name '*.tsx' \) -exec install -D -m 0644 {} "$orca_source/src/renderer/src/components/dyontop/{}" \;)
-(cd "$orca_source" && pnpm install --frozen-lockfile --ignore-scripts)
+(cd "$orca_source" && pnpm install --frozen-lockfile --ignore-scripts && pnpm rebuild bun)
 (cd "$orca_source" && pnpm run build:packages && node config/scripts/cli-build/build-cli.mjs && node config/scripts/cli-build/verify-cli-bin.mjs --fix-executable --fix-package-json)
 (cd "$orca_source" && pnpm run build:electron-vite --mode production)
 npm ci --prefix build/distribution/src/desktop-shell

@@ -175,6 +175,7 @@ export function ProjectFilePicker({
   extensions,
   targetDir = '',
   placeholder,
+  label,
   allowUpload = true,
   allowManualPath = true,
   compact = false,
@@ -192,6 +193,8 @@ export function ProjectFilePicker({
   extensions?: string[]
   targetDir?: string
   placeholder?: string
+  /** Names the controls for assistive technology when several pickers share one form. */
+  label?: string
   allowUpload?: boolean
   allowManualPath?: boolean
   compact?: boolean
@@ -324,6 +327,7 @@ export function ProjectFilePicker({
               disabled={disabled}
               className={`min-w-0 flex-1 justify-between font-mono text-xs font-normal ${dragActive ? 'border-primary ring-2 ring-primary/20' : ''}`}
               data-file-picker-trigger={dataTestId || role || 'default'}
+              aria-label={label ? `${label}: ${value || t('no file selected', '未选择文件')}` : undefined}
             >
               <span className="truncate text-left">
                 {value || placeholder || t('Select or upload project file…', '选择或上传项目文件…')}
@@ -469,6 +473,7 @@ export function ProjectFilePicker({
             <button
               type="button"
               className="text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+              aria-label={label ? t(`Relative path for ${label}`, `${label}的相对路径`) : undefined}
             >
               {manualOpen
                 ? t('Hide relative path input', '收起相对路径输入')
@@ -482,6 +487,7 @@ export function ProjectFilePicker({
               onChange={e => onChange(e.target.value)}
               placeholder={placeholder || 'data/items.csv'}
               className="h-8 font-mono text-xs"
+              aria-label={label}
               disabled={disabled}
             />
           </CollapsibleContent>

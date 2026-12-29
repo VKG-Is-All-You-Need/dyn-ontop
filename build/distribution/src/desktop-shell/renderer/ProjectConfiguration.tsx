@@ -327,6 +327,7 @@ export function ProjectConfiguration({
             value={draft.workspace ?? ''}
             chinese={chinese}
             role="archives"
+            label={t('Workspace ZIP', '工作区 ZIP')}
             extensions={['.zip']}
             compact
             onChange={rel => setDraft({ ...draft, workspace: rel })}
@@ -407,6 +408,7 @@ export function ProjectConfiguration({
                   chinese={chinese}
                   extensions={roleExtensions(key)}
                   placeholder={fallback}
+                  label={t(en, zh)}
                   compact
                   onChange={rel => setDraft({ ...draft, files: { ...draft.files, [key]: rel } })}
                 />
@@ -696,6 +698,7 @@ export function ProjectConfiguration({
                       value={content}
                       onChange={value => setContent(value ?? '')}
                       options={{
+                        ariaLabel: fileMeta ? t(`${fileMeta[1]} content`, `${fileMeta[2]}内容`) : undefined,
                         minimap: { enabled: false },
                         wordWrap: 'on',
                         scrollBeyondLastLine: false,

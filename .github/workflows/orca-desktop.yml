@@ -83,6 +83,8 @@ jobs:
           npm ci --prefix "$DESKTOP_SOURCE" --ignore-scripts
           cd "$RUNNER_TEMP/orca-source"
           npm exec --yes --package=pnpm@12.18.0 -- pnpm install --frozen-lockfile --ignore-scripts
+          # The script-free install leaves Bun as a stub; Windows compiles the CLI with it.
+          npm exec --yes --package=pnpm@12.18.0 -- pnpm rebuild bun
           npm exec --yes --package=pnpm@12.18.0 -- pnpm run build:packages
           node config/scripts/cli-build/build-cli.mjs
           node config/scripts/cli-build/verify-cli-bin.mjs --fix-executable --fix-package-json

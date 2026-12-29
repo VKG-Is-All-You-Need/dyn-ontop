@@ -161,6 +161,31 @@ async function captureSnapshot() {
   return Object.fromEntries([...entries.entries()].sort(([a], [b]) => a.localeCompare(b)));
 }
 
+// Studio chats run the official Codex CLI on the user's own login, so Codex keeps its runtime state in
+// ~/.codex. Anything else new there (config, hooks, rules, prompts, personal skills) is a Studio write.
+const codexRuntimeState = [
+  /^\.sandbox_migration$/,
+  /^installation_id$/,
+  /^session_index\.jsonl(?:\.lock)?$/,
+  /^[a-z_]+_\d+\.sqlite(?:-shm|-wal|-journal)?$/,
+  /^sessions\/\d{4}(?:\/\d{2}(?:\/\d{2}(?:\/rollout-[^/]+\.jsonl)?)?)?$/,
+  /^(?:shell_snapshots|thread-writer-locks|\.tmp|tmp)(?:\/.+)?$/,
+  /^skills$/,
+  /^skills\/\.system(?:\/.+)?$/
+];
+
+function assertPersonalFilesKept(before, after) {
+  const kept = Object.fromEntries(Object.keys(before).map(path => [path, after[path] ?? 'missing']));
+  assert.deepEqual(kept, before, 'Host Orca or personal AI CLI files changed!');
+  const codexRoot = relative(scratch, codexHome).replaceAll('\\', '/') + '/';
+  const added = Object.keys(after).filter(path => !(path in before)).map(path => path.replaceAll('\\', '/'));
+  const unexpected = added.filter(path =>
+    !path.startsWith(codexRoot) || !codexRuntimeState.some(rule => rule.test(path.slice(codexRoot.length)))
+  );
+  assert.deepEqual(unexpected, [], 'Studio added files to host Orca or personal AI CLI folders!');
+  return added.length;
+}
+
 const beforeSnapshot = await captureSnapshot();
 
 // Guardrail 4: local HTTP/CONNECT proxy recorder to prove zero traffic to orca.dev/onorca.dev/posthog.com.
@@ -385,6 +410,17 @@ async function openDesktop(extraArgs = []) {
     child.kill();
     throw error;
   }
+}
+
+async function openCodexChat(page) {
+  await page.locator('[data-contextual-tour-target="tab-create-menu"]:visible').first().click();
+  const menu = page.locator('[role="menu"]').first();
+  await menu.waitFor();
+  const launch = menu.locator('[data-agent-launch-row] button', { hasText: 'Codex' })
+    .or(menu.getByRole('menuitem', { name: /Codex/ }))
+    .first();
+  await launch.click();
+  await page.locator('[data-ontology-empty-guide]:visible').first().waitFor();
 }
 
 async function closeDesktop({ child, browser, page }) {
@@ -616,13 +652,22 @@ try {
   await second.getByRole('tab', { name: 'Project configuration' }).waitFor();
   assert.equal(await second.getByRole('tab', { name: 'Objects and Actions' }).isDisabled(), true);
   assert.equal(await second.getByText('Pump P-17', { exact: true }).count(), 0);
+  await second.getByRole('button', { name: 'Relative path for Default SPARQL query', exact: true }).click();
   await second.getByRole('textbox', { name: 'Default SPARQL query', exact: true }).fill('ontology/project.rq');
-  await second.getByRole('button', { name: 'Save project configuration' }).click();
-  await second.getByText('Saved in this project.', { exact: true }).waitFor();
+  await second.getByRole('button', { name: 'Save manifest bindings', exact: true }).click();
+  await second.getByText('Saved atomically in this project.', { exact: true }).waitFor();
+  assert.equal(
+    JSON.parse(await readFile(join(unconfiguredProject, 'dyontop.json'), 'utf8')).files.query,
+    'ontology/project.rq'
+  );
   await second.getByRole('button', { name: 'Edit Default SPARQL query', exact: true }).click();
-  await second.getByRole('textbox', { name: 'Default SPARQL query content' }).fill('ASK { <urn:second> ?p ?o }');
+  await second.locator('[data-role-editor-panel="query"]').waitFor();
+  await second.getByRole('button', { name: 'Advanced Source (Monaco)', exact: true }).click();
+  await second.getByRole('textbox', { name: 'Default SPARQL query content' }).focus();
+  // Monaco takes input events, so insert the text the way a paste or IME commit does.
+  await desktop.page.keyboard.insertText('ASK { <urn:second> ?p ?o }');
   await second.getByRole('button', { name: 'Save file', exact: true }).click();
-  await second.getByText('Saved in this project.', { exact: true }).waitFor();
+  await second.getByText('Saved atomically in this project.', { exact: true }).waitFor();
   assert.equal(await readFile(join(unconfiguredProject, 'ontology', 'project.rq'), 'utf8'), 'ASK { <urn:second> ?p ?o }');
   assert.equal(JSON.parse(await readFile(join(sampleProject, 'dyontop.json'), 'utf8')).workspace, 'Maintenance graph.zip');
   await ontologyButton.click();
@@ -630,7 +675,9 @@ try {
   await ontology.getByText('Pump P-17', { exact: true }).first().waitFor();
   console.log('Two project rows opened separate ontologies and saved changes only in the second project.');
 
-  const composer = desktop.page.locator('[data-native-chat-prompt-editor="true"]');
+  // The workbench is a center tab, so open a Codex chat beside it in the same project.
+  await openCodexChat(desktop.page);
+  const composer = desktop.page.locator('[data-native-chat-prompt-editor="true"]:visible').first();
   await composer.pressSequentially('/');
   await desktop.page.getByText('/clear', { exact: true }).waitFor();
   await desktop.page.getByText('/model', { exact: true }).waitFor();
@@ -689,12 +736,12 @@ try {
   await closeDesktop(desktop);
   desktop = undefined;
 
-  // Guardrail 2: exact recursive SHA-256 snapshot equality across all host Orca and personal AI CLI dirs.
+  // Guardrail 2: every existing host Orca and personal AI CLI file keeps its SHA-256; only Codex runtime state may be new.
   const afterSnapshot = await captureSnapshot();
-  assert.deepEqual(afterSnapshot, beforeSnapshot, 'Host Orca or personal AI CLI files changed!');
+  const codexStateCount = assertPersonalFilesKept(beforeSnapshot, afterSnapshot);
   await assertNoOrcaWorktreeArtifacts(sampleProject);
   await assertNoOrcaWorktreeArtifacts(unconfiguredProject);
-  console.log(`[guardrail-2] PASS: ${Object.keys(beforeSnapshot).length} seeded host Orca & AI CLI paths matched exact SHA-256 snapshot with zero changes.`);
+  console.log(`[guardrail-2] PASS: ${Object.keys(beforeSnapshot).length} seeded host Orca & AI CLI paths kept their exact SHA-256; Codex added ${codexStateCount} runtime state paths of its own.`);
 
   // Guardrail 4: zero outbound requests to orca.dev / onorca.dev / posthog.com / stablyai/orca and zero Orca gh calls.
   const forbiddenTraffic = outboundRequests.filter(entry => /(?:orca\.dev|onorca\.dev|posthog\.com|stablyai\/orca)/i.test(entry));

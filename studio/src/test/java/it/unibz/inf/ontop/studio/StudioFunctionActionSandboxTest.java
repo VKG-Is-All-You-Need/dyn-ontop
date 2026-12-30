@@ -7,6 +7,7 @@ import it.unibz.inf.ontop.studio.function.ActionSandboxRunner;
 import it.unibz.inf.ontop.studio.function.ActionTestSuiteSpec;
 import it.unibz.inf.ontop.studio.function.FunctionActionCommandHandler;
 import it.unibz.inf.ontop.studio.function.FunctionActionDraftService;
+import it.unibz.inf.ontop.studio.modeler.ModelerCommandHandler;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -144,9 +145,12 @@ public class StudioFunctionActionSandboxTest {
                 filesProj, JSON.createObjectNode().put("operation", "load-starter"), data);
         assertEquals("FILES", fStarter.path("topology").asText());
 
-        // Mutate baseline outside draft to trigger BASE_CONFLICT.
-        Files.writeString(filesProj.resolve("ontology/model.ttl"),
-                "@prefix ex: <https://example.org/f/> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\nex:Unit a owl:Class .\nex:Extra a owl:Class .\n");
+        // Changing a document the draft replaces triggers BASE_CONFLICT.
+        String manifestBefore = Files.readString(filesProj.resolve("dyontop.json"));
+        Files.writeString(filesProj.resolve("ontology/functions.json"), "{\"schemaVersion\":1,\"functions\":[]}\n");
+        ObjectNode withFunctions = filesManifest.deepCopy();
+        withFunctions.withObjectProperty("files").put("functions", "ontology/functions.json");
+        Files.writeString(filesProj.resolve("dyontop.json"), withFunctions.toString());
         ObjectNode conflict = FunctionActionCommandHandler.handleCommand(
                 filesProj, JSON.createObjectNode().put("operation", "publish"), data);
         assertFalse(conflict.path("ok").asBoolean());
@@ -156,6 +160,8 @@ public class StudioFunctionActionSandboxTest {
                 filesProj, JSON.createObjectNode().put("operation", "discard"), data);
         assertTrue(discarded.path("ok").asBoolean());
         assertFalse(Files.exists(filesProj.resolve(FunctionActionDraftService.ACTIONS_DIR)));
+        Files.delete(filesProj.resolve("ontology/functions.json"));
+        Files.writeString(filesProj.resolve("dyontop.json"), manifestBefore);
 
         // Re-stage cleanly and publish into FILES topology.
         FunctionActionCommandHandler.handleCommand(
@@ -201,6 +207,113 @@ public class StudioFunctionActionSandboxTest {
                         "", ActionTestSuiteSpec.ExpectedOutcome.SPARQL_GUARD_REJECT, "SPARQL_GUARD", List.of())));
         ObjectNode sparqlRes = ActionSandboxRunner.runSuite(ont, obda, false, "", FunctionCatalog.empty(), acts, wr, sparqlSuite);
         assertTrue(sparqlRes.toString(), sparqlRes.path("allPassed").asBoolean());
+    }
+
+    @Test
+    public void ontologyAndActionDraftsPublishOneAfterTheOther() throws Exception {
+        Path data = temp.newFolder("data-both").toPath();
+        String base = "@prefix ex: <https://example.org/f/> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n"
+                + "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n"
+                + "ex:Unit a owl:Class .\n"
+                + "ex:score a owl:DatatypeProperty ; rdfs:domain ex:Unit ; rdfs:range xsd:integer .\n"
+                + "ex:doubled a owl:DatatypeProperty ; rdfs:domain ex:Unit ; rdfs:range xsd:integer .\n";
+        for (boolean bound : new boolean[]{true, false}) {
+            for (boolean ontologyFirst : new boolean[]{true, false}) {
+                // A brand-new project has no ontology yet, so its functions can only follow it.
+                if (!bound && !ontologyFirst) continue;
+                Path project = temp.newFolder("both-" + bound + "-" + ontologyFirst).toPath().toRealPath();
+                if (bound) {
+                    Files.createDirectories(project.resolve("ontology"));
+                    Files.writeString(project.resolve("ontology/model.ttl"), base);
+                    Files.writeString(project.resolve("dyontop.json"),
+                            "{\"schemaVersion\":1,\"files\":{\"ontology\":\"ontology/model.ttl\"}}");
+                }
+                ObjectNode addClass = JSON.createObjectNode().put("operation", "save-raw")
+                        .put("role", "ontology").put("content", base + "ex:Course a owl:Class .\n");
+                ObjectNode modelDraft = ModelerCommandHandler.handleCommand(project, addClass, data);
+                assertTrue(modelDraft.toString(), modelDraft.path("hasDraft").asBoolean());
+
+                // A function-only draft, so both drafts were made from the same starting point.
+                ObjectNode addFunction = JSON.createObjectNode().put("operation", "apply-ops");
+                ObjectNode spec = addFunction.putObject("upsertFunction").put("id", "double_score")
+                        .put("kind", "DERIVED_PROPERTY").put("targetClassIri", "https://example.org/f/Unit")
+                        .put("outputPropertyIri", "https://example.org/f/doubled")
+                        .put("returnDatatype", "http://www.w3.org/2001/XMLSchema#integer")
+                        .put("expression", "score * 2").put("pushdownMode", "AUTO");
+                spec.putObject("inputs").putObject("score").put("sourceKind", "PROPERTY_IRI")
+                        .put("sourceRef", "https://example.org/f/score")
+                        .put("datatype", "http://www.w3.org/2001/XMLSchema#integer");
+                ObjectNode staged = FunctionActionCommandHandler.handleCommand(project, addFunction, data);
+                assertTrue(staged.toString(), staged.path("hasDraft").asBoolean());
+
+                ObjectNode publish = JSON.createObjectNode().put("operation", "publish");
+                ObjectNode first = ontologyFirst ? ModelerCommandHandler.handleCommand(project, publish, data)
+                        : FunctionActionCommandHandler.handleCommand(project, publish, data);
+                assertTrue(first.toString(), first.path("ok").asBoolean());
+                ObjectNode other = ontologyFirst
+                        ? FunctionActionCommandHandler.handleCommand(project, JSON.createObjectNode().put("operation", "scene"), data)
+                        : ModelerCommandHandler.handleCommand(project, JSON.createObjectNode().put("operation", "scene"), data);
+                assertTrue(other.path("hasDraft").asBoolean());
+                assertFalse(other.path("baseConflict").asBoolean());
+                ObjectNode second = ontologyFirst ? FunctionActionCommandHandler.handleCommand(project, publish, data)
+                        : ModelerCommandHandler.handleCommand(project, publish, data);
+                assertTrue(second.toString(), second.path("ok").asBoolean());
+
+                assertTrue(Files.readString(project.resolve("ontology/model.ttl")).contains("Course"));
+                assertTrue(Files.readString(project.resolve("ontology/functions.json")).contains("double_score"));
+                JsonNode files = JSON.readTree(Files.readString(project.resolve("dyontop.json"))).path("files");
+                assertTrue(files.has("ontology") && files.has("functions"));
+            }
+        }
+    }
+
+    @Test
+    public void publishDeclaresIdentityPropertiesTheActionCompilerNamed() throws Exception {
+        Path data = temp.newFolder("data-identity").toPath();
+        Path project = temp.newFolder("identity").toPath().toRealPath();
+        String ns = "https://example.org/school#";
+        Files.createDirectories(project.resolve("ontology"));
+        Files.writeString(project.resolve("ontology/model.ttl"),
+                "@prefix : <" + ns + "> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n# keep this note\n"
+                        + ":Course a owl:Class .\n:Student a owl:Class .\n:status a owl:DatatypeProperty .\n");
+        Files.writeString(project.resolve("dyontop.json"),
+                "{\"schemaVersion\":1,\"files\":{\"ontology\":\"ontology/model.ttl\"}}");
+
+        ObjectNode proposal = JSON.createObjectNode();
+        var ops = proposal.putArray("ops");
+        for (String[] action : new String[][]{{"closeCourse", "Course", "course"}, {"flagStudent", "Student", "student"}}) {
+            ObjectNode spec = ops.addObject().put("op", "UPSERT_VISUAL_ACTION").putObject("spec")
+                    .put("actionIri", ns + action[0]).put("actionVersion", "1.0.0")
+                    .put("targetClassIri", ns + action[1]).put("targetRelation", "public." + action[2])
+                    .put("dataSource", "school").put("dialect", "postgresql")
+                    .put("tenantColumn", "tenant_id").put("keyColumn", action[2] + "_id")
+                    .put("concurrencyMode", "KEY_AND_MODIFIED_ORIGINALS");
+            spec.putArray("allowedRoles").add("registrar");
+            spec.putArray("columns").addObject().put("column", "status").put("propertyIri", ns + "status")
+                    .put("datatypeIri", "http://www.w3.org/2001/XMLSchema#string")
+                    .put("updatable", true).put("originalLock", true).put("required", true);
+        }
+        ObjectNode proposed = FunctionActionCommandHandler.mcpPropose(project, proposal, "school", data);
+        assertTrue(proposed.toString(), proposed.path("readyToPublish").asBoolean());
+
+        ObjectNode published = FunctionActionCommandHandler.handleCommand(
+                project, JSON.createObjectNode().put("operation", "publish"), data);
+        assertTrue(published.toString(), published.path("ok").asBoolean());
+        assertEquals(3, published.path("declaredProperties").size());
+        String model = Files.readString(project.resolve("ontology/model.ttl"));
+        assertTrue(model.contains("# keep this note") && model.contains(ns + "courseId") && model.contains(ns + "studentId"));
+        String tenant = model.substring(model.indexOf("<" + ns + "tenantId>"));
+        assertFalse("A property shared by two classes must not get a domain",
+                tenant.substring(0, tenant.indexOf(" .\n")).contains("domain"));
+
+        // A term the author chose is still an error, and the agent hears about it while proposing.
+        ObjectNode wrong = JSON.createObjectNode();
+        ObjectNode spec = wrong.putArray("ops").addObject().put("op", "UPSERT_VISUAL_ACTION").putObject("spec");
+        spec.setAll((ObjectNode) proposal.path("ops").get(0).path("spec"));
+        spec.put("actionIri", ns + "closeTypo").put("targetClassIri", ns + "Corse");
+        ObjectNode refused = FunctionActionCommandHandler.mcpPropose(project, wrong, "typo", data);
+        assertFalse(refused.toString(), refused.path("readyToPublish").asBoolean());
+        assertTrue(refused.path("publishBlocker").asText().contains("Unknown target class"));
     }
 
     @Test

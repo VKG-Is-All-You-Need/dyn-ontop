@@ -48,6 +48,8 @@ export function QueryPanel({
   const t = (en: string, zh: string): string => (chinese ? zh : en)
   const theme = useMonacoTheme()
   const [query, setQuery] = useState(starterQuery)
+  // Running before the project's default query arrives would show results for a query the editor then replaces.
+  const [queryReady, setQueryReady] = useState(false)
   const queryEdited = useRef(false)
   const completionRef = useRef<{ dispose: () => void } | null>(null)
 
@@ -72,6 +74,9 @@ export function QueryPanel({
           return
         }
         if (!queryEdited.current && result.ok && result.content?.trim()) setQuery(result.content)
+        setQueryReady(true)
+      }, () => {
+        if (current) setQueryReady(true)
       })
     }
     loadQueryFile(0)
@@ -226,13 +231,13 @@ export function QueryPanel({
             {t('No-Code SPARQL Builder', '可视化 SPARQL 查询构建器')}
           </div>
           <div className="flex flex-wrap items-center gap-1">
-            <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={() => applyTemplate('overview')}>
+            <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => applyTemplate('overview')}>
               {t('Class Overview', '类实例概览')}
             </Button>
-            <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={() => applyTemplate('edges')}>
+            <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => applyTemplate('edges')}>
               {t('Relationship Edges', '关系边探索')}
             </Button>
-            <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={() => applyTemplate('stats')}>
+            <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => applyTemplate('stats')}>
               {t('Class Counts', '属性统计')}
             </Button>
           </div>
@@ -293,7 +298,7 @@ export function QueryPanel({
 
         {filteredProps.length > 0 ? (
           <div className="flex flex-wrap items-center gap-1">
-            <span className="mr-1 text-[11px] text-muted-foreground">{t('Properties:', '选择属性:')}</span>
+            <span className="mr-1 text-xs text-muted-foreground">{t('Properties:', '选择属性:')}</span>
             {filteredProps.map(p => {
               const selected = builderProps.includes(p.iri)
               return (
@@ -306,7 +311,7 @@ export function QueryPanel({
                     )
                   }
                 >
-                  <Badge variant={selected ? 'default' : 'outline'} className="cursor-pointer text-[10px]">
+                  <Badge variant={selected ? 'default' : 'outline'} className="cursor-pointer text-xs">
                     {p.label || shortName(p.iri)}
                   </Badge>
                 </button>
@@ -319,21 +324,21 @@ export function QueryPanel({
       <section className="overflow-hidden rounded-xl border border-border bg-card">
         <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
           <h3 className="mr-auto text-sm font-semibold">{t('SPARQL editor', 'SPARQL 编辑器')}</h3>
-          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void saveAsDefault()}>
+          <Button type="button" size="sm" variant="ghost" disabled={busy || !queryReady} onClick={() => void saveAsDefault()}>
             <Save size={14} className="mr-1" />
             {t('Save as Default', '保存为默认查询')}
           </Button>
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => void run('plan')}>
+          <Button variant="outline" size="sm" disabled={busy || !queryReady} onClick={() => void run('plan')}>
             <Braces size={15} />
             {t('SQL plan', 'SQL 计划')}
           </Button>
-          <Button size="sm" disabled={busy} onClick={() => void run('query')}>
+          <Button size="sm" disabled={busy || !queryReady} onClick={() => void run('query')}>
             <Play size={15} />
             {t('Run query', '运行查询')}
           </Button>
         </div>
         {saveStatus ? (
-          <p role="status" className="border-b border-border bg-muted/30 px-3 py-1 text-[11px] text-muted-foreground">
+          <p role="status" className="border-b border-border bg-muted/30 px-3 py-1 text-xs text-muted-foreground">
             {saveStatus}
           </p>
         ) : null}

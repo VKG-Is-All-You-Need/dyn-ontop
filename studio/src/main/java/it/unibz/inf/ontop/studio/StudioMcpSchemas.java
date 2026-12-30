@@ -205,6 +205,11 @@ final class StudioMcpSchemas {
                         "Plain draft filename ending with .pipeline.draft.json or a bare slug such as 'draft' (auto-appends .pipeline.draft.json) inside .dyontop/pipelines/.");
                 req.add("pipeline-id").add("proposal").add("save-as");
                 break;
+            case PIPELINE_EXTRACT:
+                addString(props, "pipeline-id", "Pipeline id with a document step.");
+                props.set("proposal", extractionSchema());
+                req.add("pipeline-id").add("proposal");
+                break;
             case ONTOLOGY_INSPECT:
                 addEnumString(props, "view", "Ontology view to return (default summary).", ONTOLOGY_VIEWS);
                 addString(props, "focus-iri", "Optional class or property IRI filter when view is tbox.");
@@ -320,6 +325,50 @@ final class StudioMcpSchemas {
             req.add(field);
         }
         return obj;
+    }
+
+    private static ObjectNode extractionSchema() {
+        ObjectNode obj = closedObjectWithDescription("All facts you found; this replaces an earlier submission. "
+                + "Use only classes and properties of this ontology and only what the text states.");
+        ObjectNode p = (ObjectNode) obj.get("properties");
+        ObjectNode object = closedObjectWithDescription("Something the text names.");
+        ObjectNode o = (ObjectNode) object.get("properties");
+        addString(o, "id", "Short id used by links and values, for example course-1.");
+        addString(o, "label", "Its name as written in the quote.");
+        addString(o, "classIri", "Class IRI from workspace_ontology_inspect.");
+        quote(o);
+        requireAll(object);
+        p.putObject("objects").put("type", "array").put("description", "Up to 200 objects.").set("items", object);
+        ObjectNode link = closedObjectWithDescription("A relation the text states between two objects.");
+        ObjectNode l = (ObjectNode) link.get("properties");
+        addString(l, "from", "Id of the first object.");
+        addString(l, "propertyIri", "Object property IRI.");
+        addString(l, "to", "Id of the second object.");
+        quote(l);
+        requireAll(link);
+        p.putObject("links").put("type", "array").put("description", "Relations; the quote contains both names. Up to 600 links and values together.").set("items", link);
+        ObjectNode value = closedObjectWithDescription("A number, date or text the document gives for an object.");
+        ObjectNode v = (ObjectNode) value.get("properties");
+        addString(v, "object", "Id of the object.");
+        addString(v, "propertyIri", "Data property IRI.");
+        addString(v, "value", "The value as written in the quote.");
+        quote(v);
+        requireAll(value);
+        p.putObject("values").put("type", "array").put("description", "Values; the quote contains the value.").set("items", value);
+        addString(p, "note", "One or two sentences for the user, in the user's language. Give no counts, Studio shows them. Required when nothing in the text fits the ontology.");
+        return obj;
+    }
+
+    private static void quote(ObjectNode properties) {
+        addString(properties, "quote", "Exact text from one section, up to 320 characters.");
+        addString(properties, "location", "Location of that section as returned by workspace_source_sample, for example Lines 17-24.");
+    }
+
+    private static void requireAll(ObjectNode schema) {
+        ArrayNode required = schema.putArray("required");
+        schema.path("properties").fieldNames().forEachRemaining(name -> {
+            if (!name.equals("location")) required.add(name);
+        });
     }
 
     private static ObjectNode pipelineProposalSchema() {

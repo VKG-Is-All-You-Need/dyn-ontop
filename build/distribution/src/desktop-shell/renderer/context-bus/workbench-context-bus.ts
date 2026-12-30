@@ -2,7 +2,7 @@ import { useAppStore } from '@/store'
 import { sendLayoutApply } from '@/runtime/workspace-layout/commands/layout-apply-send'
 import { findReusableRightSplitGroupId } from '@/lib/simulator/tabs/emulator-right-split-target'
 import { launchAgentInNewTabWithOutcome } from '@/lib/agent-session/launch/new-tab/launch-agent-in-new-tab'
-import { readAgentLaunchPreferencesForWorktree } from '@/runtime/agent-launch-settings/use-host-agent-launch-preferences'
+import { ensureAgentLaunchPreferences } from '@/runtime/agent-launch-settings/use-host-agent-launch-preferences'
 import {
   getContextualAgentDetectionTargetKeyForWorktree,
   parseAgentDetectionTargetKey
@@ -212,7 +212,9 @@ function waitForRightGroup(worktreeId: string, groupId: string, timeoutMs = 2500
 
 async function resolveChatAgent(worktreeId: string) {
   const state = useAppStore.getState()
-  const prefs = readAgentLaunchPreferencesForWorktree(state, worktreeId)
+  const workspace = worktreeLaunchWorkspace(worktreeId)
+  // Why: until the host answers, its default agent reads as Auto, which would pick another agent.
+  const prefs = await ensureAgentLaunchPreferences(state, workspace)
   const target = parseAgentDetectionTargetKey(
     getContextualAgentDetectionTargetKeyForWorktree(state, worktreeId)
   )
@@ -226,7 +228,6 @@ async function resolveChatAgent(worktreeId: string) {
     }
   }
   const latest = useAppStore.getState()
-  const workspace = worktreeLaunchWorkspace(worktreeId)
   const picked = pickTuiAgent(
     prefs.defaultTuiAgent,
     detected ?? [],
@@ -347,6 +348,23 @@ export async function sendCapsuleToSideBySideAgent(args: {
     }
   }
 
+  return launchChatWithDraft({
+    worktreeId,
+    groupId: targetGroupId,
+    prompt: payload,
+    marker: CAPSULE_MARKER
+  })
+}
+
+/** Open a chat holding this prompt as an unsent draft, so the user reads it before the agent does. */
+export async function launchChatWithDraft(args: {
+  worktreeId: string
+  groupId: string | null | undefined
+  prompt: string
+  /** Text that proves the draft already arrived with the launch. */
+  marker: string
+}): Promise<SideBySideAgentResult> {
+  const { worktreeId, groupId: targetGroupId, prompt: payload, marker } = args
   const agent = await resolveChatAgent(worktreeId)
   const outcome = launchAgentInNewTabWithOutcome(
     {
@@ -399,7 +417,7 @@ export async function sendCapsuleToSideBySideAgent(args: {
   if (createdTab && isStructuredTab(createdTab)) {
     const scopeKey = structuredAgentSessionDraftScopeKey(createdTab.entityId)
     const currentDraft = readNativeChatComposerDraft(scopeKey)
-    if (!currentDraft.text.includes(CAPSULE_MARKER)) {
+    if (!currentDraft.text.includes(marker)) {
       appendQuoteToChatDraft(scopeKey, payload)
     }
     glowNativeChatComposer(scopeKey)

@@ -108,7 +108,7 @@ export function SemanticDataWindow({
           return (
             <div className="flex items-center gap-1">
               <span
-                className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-medium ${statusBadgeClass(row.original.status)}`}
+                className={`inline-block rounded border px-1.5 py-0.5 text-xs font-medium ${statusBadgeClass(row.original.status)}`}
               >
                 {row.original.status}
               </span>
@@ -179,7 +179,7 @@ export function SemanticDataWindow({
                 : (row.original.cells?.[col] ?? '')
             return (
               <Input
-                className="h-6 min-w-[5rem] font-mono text-[11px]"
+                className="h-6 min-w-[5rem] font-mono text-xs"
                 value={draftVal}
                 onChange={e =>
                   setEditsByAnchor(prev => ({
@@ -277,16 +277,16 @@ export function SemanticDataWindow({
     count: number
     icon: React.ComponentType<{ size?: number; className?: string }>
   }[] = [
-    { id: 'primary', en: 'Primary', zh: 'Primary 主有效区', count: counts.primary, icon: ShieldCheck },
-    { id: 'errorReview', en: 'Error / Review', zh: 'Error / Review 异常与待审区', count: counts.errorReview, icon: AlertTriangle },
-    { id: 'filtered', en: 'Filter', zh: 'Filter 规则筛除区', count: counts.filtered, icon: Filter },
-    { id: 'originalShadow', en: 'Original & Lineage', zh: 'Original 原始影子与血缘', count: counts.originalShadow, icon: History }
+    { id: 'primary', en: 'Primary', zh: '可用', count: counts.primary, icon: ShieldCheck },
+    { id: 'errorReview', en: 'Error / Review', zh: '待检查', count: counts.errorReview, icon: AlertTriangle },
+    { id: 'filtered', en: 'Filter', zh: '已筛掉', count: counts.filtered, icon: Filter },
+    { id: 'originalShadow', en: 'Original & Lineage', zh: '原始数据', count: counts.originalShadow, icon: History }
   ]
 
   return (
     <section
       data-semantic-datawindow=""
-      aria-label={t('Semantic DataWindow', 'Semantic DataWindow 语义数据窗口')}
+      aria-label={t('Semantic DataWindow', '数据预览')}
       className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
     >
       {/* 4-buffer tab strip */}
@@ -314,7 +314,7 @@ export function SemanticDataWindow({
                 <span>{t(en, zh)}</span>
                 <span
                   data-dw-count={id}
-                  className={`rounded px-1 text-[10px] tabular-nums ${
+                  className={`rounded px-1 text-xs tabular-nums ${
                     id === 'errorReview' && count > 0
                       ? 'bg-destructive/15 text-destructive'
                       : 'bg-muted text-muted-foreground'
@@ -333,7 +333,7 @@ export function SemanticDataWindow({
               type="button"
               size="sm"
               variant="outline"
-              className="h-6 px-2 text-[11px]"
+              className="h-6 px-2 text-xs"
               data-dw-agent-diagnose=""
               onClick={() => void triggerDiagnoseAgent()}
             >
@@ -350,7 +350,7 @@ export function SemanticDataWindow({
           <div className="flex h-full items-center justify-center rounded-lg border border-dashed border-border p-6 text-xs text-muted-foreground">
             {t(
               'Click Run Preview to evaluate the dual-track pipeline across DuckDB, Ontop Lenses, and RDF4J ShaclSail.',
-              '点击「运行预览」以在 DuckDB、Ontop Lenses 与 RDF4J ShaclSail 上计算四缓冲区数据窗口。'
+              '点“运行预览”，看看加工后的数据。有问题的行会放在“待检查”里。'
             )}
           </div>
         ) : null}
@@ -368,11 +368,11 @@ export function SemanticDataWindow({
                     <div
                       key={col}
                       data-dw-quality-bar={col}
-                      className="rounded-md border border-border bg-card px-2 py-1.5 text-[11px]"
+                      className="rounded-md border border-border bg-card px-2 py-1.5 text-xs"
                     >
                       <div className="flex items-center justify-between gap-1">
                         <span className="truncate font-mono font-medium">{col}</span>
-                        <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">{pct}%</span>
+                        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{pct}%</span>
                       </div>
                       <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-muted">
                         <div
@@ -382,7 +382,7 @@ export function SemanticDataWindow({
                           style={{ width: `${Math.max(0, Math.min(100, pct))}%` }}
                         />
                       </div>
-                      <div className="mt-0.5 flex items-center justify-between text-[9px] text-muted-foreground">
+                      <div className="mt-0.5 flex items-center justify-between text-xs text-muted-foreground">
                         <span>{q?.type ?? 'VARCHAR'}</span>
                         <span>{t('non-null', '非空')} {nnPct}%</span>
                       </div>
@@ -402,7 +402,7 @@ export function SemanticDataWindow({
                 </p>
               ) : (
                 <table className="w-full border-collapse text-left text-xs">
-                  <thead className="sticky top-0 z-10 border-b border-border bg-muted text-[11px] text-muted-foreground">
+                  <thead className="sticky top-0 z-10 border-b border-border bg-muted text-xs text-muted-foreground">
                     {primaryTable.getHeaderGroups().map((hg) => (
                       <tr key={hg.id}>
                         {hg.headers.map((header) => (
@@ -504,7 +504,7 @@ export function SemanticDataWindow({
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span
-                            className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                            className={`rounded border px-1.5 py-0.5 text-xs font-medium ${
                               isDoc
                                 ? 'border-violet-500/40 bg-violet-500/15 text-violet-700 dark:text-violet-300'
                                 : 'border-destructive/40 bg-destructive/15 text-destructive'
@@ -512,11 +512,11 @@ export function SemanticDataWindow({
                           >
                             {row.reasonCode ?? (isDoc ? 'DOC_REVIEW' : 'VALIDATION_ERROR')}
                           </span>
-                          <span className="font-mono text-[11px] font-semibold">{row.keyDisplay}</span>
+                          <span className="font-mono text-xs font-semibold">{row.keyDisplay}</span>
                         </div>
-                        <p className="text-[11px] text-muted-foreground">{row.diagnosticMessage}</p>
+                        <p className="text-xs text-muted-foreground">{row.diagnosticMessage}</p>
                         {isDoc && row.verbatimQuote ? (
-                          <blockquote className="mt-1 border-l-2 border-violet-500/50 pl-2 text-[11px] italic text-foreground/90">
+                          <blockquote className="mt-1 border-l-2 border-violet-500/50 pl-2 text-xs italic text-foreground/90">
                             <span className="not-italic text-muted-foreground">
                               {row.sourceFile} · {row.anchorLocation}:{' '}
                             </span>
@@ -530,7 +530,7 @@ export function SemanticDataWindow({
                           type="button"
                           size="sm"
                           variant="ghost"
-                          className="h-7 px-2 text-[11px]"
+                          className="h-7 px-2 text-xs"
                           onClick={() => void triggerDiagnoseAgent(row)}
                         >
                           <Send size={11} />
@@ -540,7 +540,7 @@ export function SemanticDataWindow({
                           type="button"
                           size="sm"
                           variant="outline"
-                          className="h-7 px-2 text-[11px]"
+                          className="h-7 px-2 text-xs"
                           data-dw-reject-row=""
                           disabled={busy}
                           onClick={() =>
@@ -557,7 +557,7 @@ export function SemanticDataWindow({
                         <Button
                           type="button"
                           size="sm"
-                          className="h-7 px-2.5 text-[11px]"
+                          className="h-7 px-2.5 text-xs"
                           data-dw-accept-row=""
                           disabled={busy}
                           onClick={() => {
@@ -573,14 +573,14 @@ export function SemanticDataWindow({
                           }}
                         >
                           <Check size={11} />
-                          {t('Re-validate & Merge to Primary', '重验合入 Primary')}
+                          {t('Re-validate & Merge to Primary', '重新检查并采用')}
                         </Button>
                       </div>
                     </div>
 
                     <div className="mt-2 space-y-1.5 border-t border-border/70 pt-2">
                       {!isDoc && Object.keys(row.cells).length > editCols.length || showAllCols ? (
-                        <label className="inline-flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                        <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                           <Switch
                             checked={showAllCols}
                             onCheckedChange={checked =>
@@ -592,7 +592,7 @@ export function SemanticDataWindow({
                       ) : null}
                       <div className="flex flex-wrap items-end gap-2">
                       {editCols.map((col) => (
-                        <label key={col} className="space-y-0.5 text-[10px]">
+                        <label key={col} className="space-y-0.5 text-xs">
                           <span className="font-mono text-muted-foreground">
                             {col}
                             {offendingCols.has(col) ? ' *' : ''}
@@ -624,7 +624,7 @@ export function SemanticDataWindow({
               </p>
             ) : (
               <table className="w-full text-left text-xs">
-                <thead className="sticky top-0 border-b border-border bg-muted text-[11px] text-muted-foreground">
+                <thead className="sticky top-0 border-b border-border bg-muted text-xs text-muted-foreground">
                   <tr>
                     <th className="px-3 py-2 font-medium">{t('Row Key', '行键')}</th>
                     <th className="px-3 py-2 font-medium">{t('Excluded By', '拦截节点')}</th>
@@ -637,8 +637,8 @@ export function SemanticDataWindow({
                     <tr key={row.rowAnchorKey} data-dw-filtered-row={row.rowAnchorKey} className="border-b border-border/60 last:border-0">
                       <td className="px-3 py-2 font-mono font-medium">{row.keyDisplay}</td>
                       <td className="px-3 py-2">{row.excludedByNodeLabel || row.excludedByNodeId || '—'}</td>
-                      <td className="px-3 py-2 font-mono text-[11px] text-muted-foreground">{row.filterCondition ?? row.reasonCode}</td>
-                      <td className="max-w-md truncate px-3 py-2 font-mono text-[11px] text-muted-foreground">
+                      <td className="px-3 py-2 font-mono text-xs text-muted-foreground">{row.filterCondition ?? row.reasonCode}</td>
+                      <td className="max-w-md truncate px-3 py-2 font-mono text-xs text-muted-foreground">
                         {JSON.stringify(row.cells)}
                       </td>
                     </tr>
@@ -655,11 +655,11 @@ export function SemanticDataWindow({
             <div className="overflow-auto rounded-lg border border-border bg-card">
               {originalRows.length === 0 ? (
                 <p className="p-4 text-xs text-muted-foreground">
-                  {t('No original shadow rows sampled.', '暂无原始影子快照行。')}
+                  {t('No original shadow rows sampled.', '还没有原始数据。')}
                 </p>
               ) : (
                 <table className="w-full text-left text-xs">
-                  <thead className="sticky top-0 border-b border-border bg-muted text-[11px] text-muted-foreground">
+                  <thead className="sticky top-0 border-b border-border bg-muted text-xs text-muted-foreground">
                     <tr>
                       <th className="px-3 py-2 font-medium">{t('Row Key', '行键')}</th>
                       <th className="px-3 py-2 font-medium">{t('State', '状态')}</th>
@@ -680,11 +680,11 @@ export function SemanticDataWindow({
                         <tr key={row.rowAnchorKey} className="border-b border-border/60 last:border-0">
                           <td className="px-3 py-2 font-mono font-medium">{row.keyDisplay}</td>
                           <td className="px-3 py-2">
-                            <span className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-medium ${statusBadgeClass(row.status)}`}>
+                            <span className={`inline-block rounded border px-1.5 py-0.5 text-xs font-medium ${statusBadgeClass(row.status)}`}>
                               {row.status}
                             </span>
                           </td>
-                          <td className="px-3 py-2 font-mono text-[11px] text-muted-foreground">
+                          <td className="px-3 py-2 font-mono text-xs text-muted-foreground">
                             {diffs.length > 0 ? diffs.join(' ; ') : t('Unchanged', '与源数据一致')}
                           </td>
                           <td className="px-3 py-2">
@@ -693,7 +693,7 @@ export function SemanticDataWindow({
                                 type="button"
                                 size="sm"
                                 variant="ghost"
-                                className="h-6 px-2 text-[11px]"
+                                className="h-6 px-2 text-xs"
                                 data-dw-revert-row=""
                                 disabled={busy}
                                 onClick={() =>
@@ -708,7 +708,7 @@ export function SemanticDataWindow({
                                 {t('Revert', '撤销覆写')}
                               </Button>
                             ) : (
-                              <span className="text-[10px] text-muted-foreground">—</span>
+                              <span className="text-xs text-muted-foreground">—</span>
                             )}
                           </td>
                         </tr>
@@ -724,7 +724,7 @@ export function SemanticDataWindow({
                 <summary className="cursor-pointer text-xs font-semibold">
                   {t('Compiled Ontop 5 Lenses JSON', '已编译的 Ontop 5 Lenses JSON')}
                 </summary>
-                <pre className="mt-2 max-h-48 overflow-auto rounded bg-muted/50 p-2 font-mono text-[11px]">
+                <pre className="mt-2 max-h-48 overflow-auto rounded bg-muted/50 p-2 font-mono text-xs">
                   {preview.lensesText}
                 </pre>
               </details>
@@ -735,7 +735,7 @@ export function SemanticDataWindow({
                 <h4 className="mb-2 text-xs font-semibold">
                   {t('Materialized W3C PROV-O Lineage', '已物化 W3C PROV-O 溯源血缘')}
                 </h4>
-                <ul className="space-y-1 text-[11px]">
+                <ul className="space-y-1 text-xs">
                   {preview.provSummary!.slice(0, 12).map((item, idx) => (
                     <li key={idx} className="truncate font-mono text-muted-foreground">
                       {item.entity} ← prov:wasDerivedFrom {item.derivedFrom}

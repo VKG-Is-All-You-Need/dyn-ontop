@@ -526,6 +526,8 @@ try {
   const ontology = page.getByRole('region', { name: 'Maintenance example · Dynamic ontology' });
   await ontology.waitFor({ timeout: 15000 });
   assert.equal(await page.locator('[data-ontology-workbench-tab]').count(), 1, 'Expected single center workbench tab');
+  await ontology.locator('[data-ontology-modeler]').waitFor({ timeout: 20000 });
+  await ontology.locator('[data-workbench-module="sources"]').click();
   await ontology.locator('[data-data-sources-panel]').waitFor({ timeout: 10000 });
   for (const cat of ['vkg-jdbc', 'structured-file', 'kg-source', 'unstructured-doc']) {
     await ontology.locator(`[data-source-filter="${cat}"]`).waitFor({ timeout: 5000 });
@@ -534,9 +536,17 @@ try {
   // Test DuckDB SUMMARIZE profiling on real CSV + TTL RDF stats + PDF anchors.
   await ontology.locator('[data-source-filter="structured-file"]').click();
   await ontology.locator('[data-source-item]', { hasText: 'pump_telemetry.csv' }).first().click();
-  await ontology.locator('[data-source-probe-button]').click();
+  // Selecting a file is enough to see its content; nobody has described this one yet.
   const duckProfile = ontology.locator('[data-duckdb-profile-panel]');
-  await duckProfile.waitFor({ timeout: 30000 });
+  await duckProfile.getByText('temperature_c').first().waitFor({ timeout: 30000 });
+  await ontology.locator('[data-source-description-missing]').waitFor();
+  // Nothing in the sample project reads this file, so the page says so and how to connect it.
+  const usageCard = ontology.locator('[data-source-usage="unused"]');
+  await usageCard.waitFor({ timeout: 30000 });
+  assert.equal(await usageCard.locator('[data-source-agent-action="mapping"]').count(), 1);
+  assert.equal(await ontology.locator('[data-source-agent-action="mapping"]').count(), 1);
+  await duckProfile.locator('[data-source-stats-toggle]').click({ timeout: 30000 });
+  await duckProfile.getByText('approx_unique', { exact: true }).waitFor({ timeout: 5000 });
   const duckText = await duckProfile.innerText();
   assert.ok(duckText.includes('temperature_c'), `Expected temperature_c in DuckDB profile: ${duckText.slice(0, 300)}`);
   assert.ok(duckText.includes('approx_unique'), `Expected approx_unique stats header: ${duckText.slice(0, 300)}`);
@@ -545,16 +555,39 @@ try {
 
   await ontology.locator('[data-source-filter="kg-source"]').click();
   await ontology.locator('[data-source-item]', { hasText: 'maintenance.ttl' }).first().click();
-  await ontology.locator('[data-source-probe-button]').click();
   await ontology.getByText('Knowledge Graph Summary', { exact: true }).waitFor({ timeout: 30000 });
 
   await ontology.locator('[data-source-filter="unstructured-doc"]').click();
   await ontology.locator('[data-source-item]', { hasText: 'Site installation.pdf' }).first().click();
-  await ontology.locator('[data-source-probe-button]').click();
   await ontology.getByText('Document Corpus Anchors', { exact: true }).waitFor({ timeout: 30000 });
+
+  // What an agent writes in the manifest appears on the open page, and editing the source keeps it.
+  const sourceManifest = join(sampleProject, 'dyontop-sources.json');
+  const describedText = 'Hourly readings from the pumps.\nOne row is one reading.';
+  await writeFile(sourceManifest, JSON.stringify({ schemaVersion: 1, sources: [{
+    id: 'pump-telemetry', label: 'Pump telemetry', description: describedText, category: 'structured-file',
+    adapter: 'duckdb-file', enabled: true, config: { path: 'pump_telemetry.csv', format: 'csv', header: true }
+  }, {
+    // A README that was registered from the generated list is still not data.
+    id: 'auto-doc-000000000000', label: 'README.md', category: 'unstructured-doc', adapter: 'document-text',
+    enabled: true, config: { path: 'README.md', format: 'md' }
+  }] }, null, 2), 'utf8');
+  await ontology.locator('[data-source-filter="structured-file"]').click();
+  await ontology.locator('[data-source-item="pump-telemetry"]').click({ timeout: 15000 });
+  assert.equal(await ontology.locator('[data-source-description]').innerText(), describedText);
+  await ontology.locator('[data-source-filter="unstructured-doc"]').click();
+  await ontology.locator('[data-source-item]', { hasText: 'Site installation.pdf' }).first().waitFor();
+  assert.equal(await ontology.locator('[data-source-item="auto-doc-000000000000"]').count(), 0);
+  await ontology.locator('[data-source-filter="structured-file"]').click();
+  await ontology.getByRole('switch').first().click();
+  await ontology.getByText('Disabled Pump telemetry.', { exact: true }).waitFor({ timeout: 15000 });
+  assert.equal(JSON.parse(await readFile(sourceManifest, 'utf8')).sources[0].description, describedText);
+  await rm(sourceManifest);
+  await ontology.locator('[data-source-item]', { hasText: 'pump_telemetry.csv' }).first().waitFor({ timeout: 15000 });
 
   // Switch to Ontology & SPARQL module and verify legacy graph, ZIP modal, and SPARQL/SQL Plan.
   await ontology.locator('[data-workbench-module="ontology"]').click();
+  await ontology.getByRole('tab', { name: 'Objects and Actions' }).click();
   await ontology.getByText('Pump P-17', { exact: true }).first().waitFor({ timeout: 20000 });
   await ontology.getByLabel('Riverside Plant', { exact: true }).click();
   await ontology.getByRole('heading', { name: 'Riverside Plant', exact: true }).waitFor();
@@ -731,6 +764,34 @@ try {
   await wbRegion.locator('[data-workbench-module="ontology"][aria-pressed="true"]').waitFor({ timeout: 10000 });
   await wbRegion.getByRole('tab', { name: 'SPARQL', selected: true }).waitFor({ timeout: 10000 });
 
+  // The project home keeps a fixed place in the tab strip and opens beside the workbench tab.
+  const homeEntry = page.locator('[data-ontology-home-button]:visible');
+  await homeEntry.click();
+  const projectHome = page.locator(`[data-ontology-project-home="${sampleAdded.repo.id}"]:visible`);
+  await projectHome.getByRole('heading', { name: 'Maintenance example', exact: true }).waitFor({ timeout: 10000 });
+  await homeEntry.waitFor({ state: 'hidden', timeout: 5000 });
+  assert.equal(await page.locator('[data-ontology-workbench-tab]').count(), 1, 'Home must not replace the workbench tab');
+  await projectHome.locator('[data-ontology-home-step="explore"]').click();
+  await wbRegion.locator('[data-workbench-module="ontology"][aria-pressed="true"]').waitFor({ timeout: 10000 });
+
+  // The source list loads once per visit; an idle panel must not keep requesting it.
+  await wbRegion.locator('[data-workbench-module="sources"]').click();
+  const refreshSources = wbRegion.getByRole('button', { name: 'Refresh', exact: true });
+  await refreshSources.waitFor({ timeout: 10000 });
+  await delay(1500);
+  const idleReloads = await refreshSources.evaluate(async (button) => {
+    let flips = 0;
+    const observer = new MutationObserver((changes) => { flips += changes.length; });
+    observer.observe(button, { attributes: true, attributeFilter: ['disabled'] });
+    await new Promise((done) => setTimeout(done, 2000));
+    observer.disconnect();
+    return flips;
+  });
+  assert.equal(idleReloads, 0, 'Data sources keep reloading while idle');
+
+  await sidebarPanel.locator('[data-ontology-quick-tab="query"]').click();
+  await wbRegion.getByRole('tab', { name: 'SPARQL', selected: true }).waitFor({ timeout: 10000 });
+
   // Verify reload persistence keeps BOTH right sidebar on 'ontology' AND the center workbench tab persisted on orcad!
   await delay(800);
   await page.reload({ waitUntil: 'domcontentloaded' });
@@ -772,7 +833,7 @@ try {
   await page.locator('[data-ontology-sidebar-overview]').getByText('Maintenance graph.zip', { exact: true }).first().waitFor({ timeout: 10000 });
   await page.locator('[data-ontology-sidebar-overview]').getByText('maintenance.rq', { exact: true }).first().waitFor({ timeout: 10000 });
   assert.equal(await page.locator('[data-ontology-empty-guide] [data-ontology-guide-card]').count(), 4, 'Expected 4 zh-CN empty-state guide cards');
-  await page.locator('[data-ontology-empty-guide]').getByText('本体模型与映射检视', { exact: true }).waitFor({ timeout: 10000 });
+  await page.locator('[data-ontology-empty-guide]').getByText('看懂这个项目', { exact: true }).waitFor({ timeout: 10000 });
   await page.locator('[data-ontology-composer-prompts-trigger]').first().getByText('动态本体提示', { exact: true }).waitFor({ timeout: 10000 });
   const zhLightText = await page.locator('body').innerText();
   assert.ok(!/\bORCA\b|\bOrca\b/.test(zhLightText), `zh-CN light UI leaked Orca/ORCA copy: ${zhLightText.slice(0, 400)}`);
@@ -912,6 +973,7 @@ try {
   await delay(600);
   assert.equal(existsSync(join(sampleProject, '.dyontop', 'modeler')), false,
     'Read-only 2D TBox load must not create .dyontop/modeler directory');
+  await zhWb.locator('[data-modeler-more]').click();
   await zhWb.locator('[data-modeler-add-reified]').click();
   const p3CreateDialog = page.locator('[data-modeler-create-dialog]');
   await p3CreateDialog.waitFor({ timeout: 5000 });
@@ -921,7 +983,7 @@ try {
   assert.equal(existsSync(join(sampleProject, '.dyontop', 'modeler', 'session.json')), true,
     'Expected staged draft session.json after creating N-ary relation');
   await zhWb.locator('[data-modeler-validate]').click();
-  await zhWb.locator('[data-modeler-status-bar]').getByText(/校验通过|发现/).first().waitFor({ timeout: 45000 });
+  await zhWb.locator('[data-modeler-status-bar]').getByText(/检查通过|发现/).first().waitFor({ timeout: 45000 });
   const clearBeforeP3 = page.locator('[data-native-chat-prompt-editor="true"]').first();
   if (await waitVisible(clearBeforeP3, 2000)) {
     await clearBeforeP3.click();
@@ -949,12 +1011,14 @@ try {
   assert.equal(existsSync(join(sampleProject, '.dyontop', 'actions')), false,
     'Read-only Actions & Functions browse must not create .dyontop/actions');
   await zhWb.locator('[data-actions-load-starter]').click();
+  await zhWb.locator('[data-actions-edit]').click({ timeout: 30000 });
   await zhWb.locator('[data-action-update-matrix]').waitFor({ timeout: 30000 });
   assert.equal(existsSync(join(sampleProject, '.dyontop', 'actions', 'session.json')), true,
     'Expected staged draft session.json in .dyontop/actions after loading starter draft');
   const p4SqlText = await zhWb.locator('[data-action-sql-preview]').innerText();
   assert.ok(p4SqlText.includes('IS NOT DISTINCT FROM'),
     `Expected ANSI NULL-safe IS NOT DISTINCT FROM predicate in SQL preview: ${p4SqlText}`);
+  await zhWb.locator('[data-actions-more]').click();
   await zhWb.locator('[data-actions-run-suite]').click();
   await zhWb.locator('[data-suite-all-passed="true"]').waitFor({ timeout: 60000 });
   const p4SuiteText = await zhWb.locator('[data-action-suite-table]').innerText();
@@ -1038,6 +1102,7 @@ try {
   await darkWb.locator('[data-workbench-module="ontology"]').click();
   await darkWb.locator('[data-ontology-subtab="modeler"]').click();
   await darkWb.locator('[data-tbox-canvas]').waitFor({ timeout: 20000 });
+  await darkWb.locator('[data-modeler-more]').click();
   await darkWb.locator('[data-modeler-open-diff]').click();
   const p3DiffDialog = page.locator('[data-modeler-diff-drawer]');
   await p3DiffDialog.waitFor({ timeout: 15000 });
@@ -1051,7 +1116,7 @@ try {
   }
   await p3DiffDialog.getByRole('button', { name: '关闭', exact: true }).first().click();
   await darkWb.locator('[data-modeler-discard]').click();
-  await darkWb.locator('[data-modeler-status-bar]').getByText(/只读基线/).first().waitFor({ timeout: 15000 });
+  await darkWb.locator('[data-modeler-status-bar]').getByText(/全部已发布/).first().waitFor({ timeout: 15000 });
   assert.equal(existsSync(join(sampleProject, '.dyontop', 'modeler')), false,
     'Discard must cleanly remove .dyontop/modeler');
 
@@ -1059,11 +1124,13 @@ try {
   await darkWb.locator('[data-workbench-module="actions"]').click();
   await darkWb.locator('[data-actions-functions-pane]').waitFor({ timeout: 15000 });
   await darkWb.locator('[data-actions-fn-item="thermal_risk_score"]').click();
+  await darkWb.locator('[data-actions-edit]').click();
   await darkWb.locator('[data-function-run-eval]').click();
   await darkWb.locator('[data-function-eval-panel]').getByText(/CASE WHEN/).first().waitFor({ timeout: 30000 });
   const evalPanelText = await darkWb.locator('[data-function-eval-panel]').innerText();
   assert.ok(evalPanelText.includes('CASE WHEN') && evalPanelText.includes('BIND('),
     `Expected SQL CASE WHEN and SPARQL BIND( pushdown preview, got: ${evalPanelText.slice(0, 400)}`);
+  await darkWb.locator('[data-actions-more]').click();
   await darkWb.locator('[data-actions-open-diff]').click();
   const p4DiffDialog = page.locator('[data-actions-diff-drawer]');
   await p4DiffDialog.waitFor({ timeout: 15000 });
@@ -1077,7 +1144,7 @@ try {
   }
   await p4DiffDialog.getByRole('button', { name: '关闭', exact: true }).first().click();
   await darkWb.locator('[data-actions-discard]').click();
-  await darkWb.locator('[data-actions-status-badge]').getByText(/只读基线/).first().waitFor({ timeout: 15000 });
+  await darkWb.locator('[data-actions-status-badge]').getByText(/全部已发布/).first().waitFor({ timeout: 15000 });
   assert.equal(existsSync(join(sampleProject, '.dyontop', 'actions')), false,
     'Discard must cleanly remove .dyontop/actions');
 
@@ -1515,6 +1582,7 @@ try {
   await p5Wb.locator('[data-workbench-module="actions"]').click();
   await p5Wb.locator('[data-actions-functions-pane]').waitFor({ timeout: 15000 });
   await p5Wb.locator('[data-actions-act-item="https://example.org/maintenance/updateEquipmentNote"]').click();
+  await p5Wb.locator('[data-actions-edit]').click();
   await p5Wb.locator('[data-action-update-matrix]').waitFor({ timeout: 15000 });
   const statusLockBox = p5Wb.locator('[data-matrix-lock="status"]');
   await statusLockBox.waitFor({ timeout: 10000 });
@@ -1603,13 +1671,63 @@ try {
   const obText = await p5Wb.locator('[data-modeler-object-bindings]').innerText();
   assert.ok(obText.includes('locatedAt') || obText.includes('plant_id'), `Expected preserved object-property binding in ConceptInspector, got: ${obText}`);
   await p5Wb.locator('[data-modeler-save-mapping]').click();
-  await p5Wb.locator('[data-modeler-status-bar]').getByText(/已暂存至草稿/).first().waitFor({ timeout: 30000 });
+  await p5Wb.locator('[data-modeler-status-bar]').getByText(/已保存到草稿/).first().waitFor({ timeout: 30000 });
   await delay(400);
   const sceneAfterUiSave = await page.evaluate(async pid =>
     window.dyontop.ontology('modeler-scene', { projectId: pid }), secondAdded.repo.id);
   const mapAfterUiSave = (sceneAfterUiSave.mappings || []).find(m => m.mappingId === 'map_p5_turbine');
   assert.ok(mapAfterUiSave && mapAfterUiSave.propertyBindings.some(b => b.objectProperty === true),
     'UI ConceptInspector OBDA save stripped objectProperty: true binding!');
+
+  // One click publishes whatever is staged. This draft maps a column that does not exist, so nothing may change.
+  const publishBar = p5Wb.locator('[data-ontology-publish-bar]');
+  const publishState = name => p5Wb.locator(`[data-ontology-publish-bar="${name}"]`);
+  const modelPath = join(secondProject, 'ontology', 'model.ttl');
+  const modelBefore = await readFile(modelPath, 'utf8');
+  await page.evaluate(async pid => window.dyontop.ontology('modeler-apply-ops', {
+    projectId: pid,
+    ops: [{
+      op: 'UPSERT_MAPPING', mappingId: 'map_p5_turbine', classIri: 'https://example.org/p3/Turbine',
+      subjectTemplate: 'https://example.org/p5/turbine/{missing_column}', sourceSql: 'SELECT id FROM public.turbines', propertyBindings: []
+    }]
+  }), secondAdded.repo.id);
+  await publishBar.locator('[data-ontology-publish]').click();
+  await publishState('failed').waitFor({ timeout: 45000 });
+  assert.equal(await readFile(modelPath, 'utf8'), modelBefore, 'A refused publish must leave the ontology alone');
+  await publishBar.locator('[data-ontology-publish-discard]').click();
+  await publishBar.locator('[data-ontology-publish-discard-confirm]').click();
+  await publishBar.waitFor({ state: 'hidden', timeout: 15000 });
+
+  // A draft staged outside the page, as an agent does, shows up by itself; publish it, then take it back.
+  await page.evaluate(async pid => window.dyontop.ontology('modeler-apply-ops', {
+    projectId: pid,
+    ops: [{ op: 'UPSERT_CLASS', iri: 'https://example.org/p5/Inspection', nodeKind: 'ENTITY_CLASS', label: 'Inspection' }]
+  }), secondAdded.repo.id);
+  await publishState('staged').waitFor({ timeout: 15000 });
+  await publishBar.locator('[data-ontology-publish]').click();
+  await publishState('published').waitFor({ timeout: 45000 });
+  assert.ok((await readFile(modelPath, 'utf8')).includes('Inspection'), 'One-click publish must write the ontology');
+  assert.equal(existsSync(join(secondProject, '.dyontop', 'modeler')), false, 'One-click publish must clear the draft');
+  await publishBar.locator('[data-ontology-publish-undo]').click();
+  await publishBar.locator('[data-ontology-publish]').waitFor({ timeout: 15000 });
+  assert.equal(await readFile(modelPath, 'utf8'), modelBefore, 'Undo must restore the ontology');
+  assert.equal(existsSync(join(secondProject, '.dyontop', 'modeler', 'session.json')), true, 'Undo must bring the draft back');
+
+  // An unchanged project is not read again, and an edit made outside Studio is still noticed.
+  const readScene = () => page.evaluate(async pid => {
+    const started = performance.now();
+    const scene = await window.dyontop.ontology('modeler-scene', { projectId: pid });
+    return { took: performance.now() - started, labels: scene.nodes.map(node => node.label) };
+  }, secondAdded.repo.id);
+  await readScene();
+  const repeated = await readScene();
+  assert.ok(repeated.took < 250, `Reading an unchanged ontology again took ${Math.round(repeated.took)}ms`);
+  await publishBar.locator('[data-ontology-publish-discard]').click();
+  await publishBar.locator('[data-ontology-publish-discard-confirm]').click();
+  await publishBar.waitFor({ state: 'hidden', timeout: 15000 });
+  await writeFile(modelPath, `${modelBefore}\n<https://example.org/p5/EditedOutside> a <http://www.w3.org/2002/07/owl#Class> .\n`);
+  assert.ok((await readScene()).labels.some(label => /edited\s*outside/i.test(label)), 'An outside edit must be read');
+  await writeFile(modelPath, modelBefore);
 
   // Switch to Dark zh-CN and capture PipelineNodeInspector + Choose Source Folder ProjectFilePicker screenshot
   await page.evaluate(async () => {

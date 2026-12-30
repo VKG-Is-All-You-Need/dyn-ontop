@@ -302,30 +302,30 @@ export function ActionTestSuiteRunner({
         cell: info => (
           <div className="min-w-44">
             <div className="text-xs font-medium">{info.getValue()}</div>
-            <div className="font-mono text-[10px] text-muted-foreground">{info.row.original.id}</div>
+            <div className="font-mono text-xs text-muted-foreground">{info.row.original.id}</div>
           </div>
         )
       }),
       columnHelper.accessor('expectedOutcome', {
         header: () => t('Expected', '预期结果'),
-        cell: info => <code className="font-mono text-[10px]">{info.getValue()}</code>
+        cell: info => <code className="font-mono text-xs">{info.getValue()}</code>
       }),
       columnHelper.accessor('actualOutcome', {
         header: () => t('Actual', '实际结果'),
-        cell: info => <code className="font-mono text-[10px] text-foreground">{info.getValue()}</code>
+        cell: info => <code className="font-mono text-xs text-foreground">{info.getValue()}</code>
       }),
       columnHelper.accessor('zeroResidue', {
         header: () => t('Rollback', '回滚零残留'),
         cell: info => {
           const val = info.getValue()
-          if (val === null) return <span className="text-[10px] text-muted-foreground">—</span>
+          if (val === null) return <span className="text-xs text-muted-foreground">—</span>
           return val ? (
-            <span className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-700 dark:text-emerald-300">
+            <span className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-xs text-emerald-700 dark:text-emerald-300">
               <RotateCcw size={10} />
               {t('Clean', '已回滚')}
             </span>
           ) : (
-            <span className="rounded bg-destructive/15 px-1.5 py-0.5 text-[10px] text-destructive">
+            <span className="rounded bg-destructive/15 px-1.5 py-0.5 text-xs text-destructive">
               {t('Dirty', '有残留')}
             </span>
           )
@@ -336,15 +336,15 @@ export function ActionTestSuiteRunner({
         cell: info => {
           const val = info.getValue()
           if (val === null) {
-            return <span className="text-[10px] text-muted-foreground">{t('Ready', '待执行')}</span>
+            return <span className="text-xs text-muted-foreground">{t('Ready', '待执行')}</span>
           }
           return val ? (
-            <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+            <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
               <CheckCircle2 size={11} />
               PASS
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1 rounded bg-destructive/15 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
+            <span className="inline-flex items-center gap-1 rounded bg-destructive/15 px-1.5 py-0.5 text-xs font-medium text-destructive">
               <XCircle size={11} />
               FAIL
             </span>
@@ -354,7 +354,7 @@ export function ActionTestSuiteRunner({
       columnHelper.accessor('detail', {
         header: () => t('Diagnostics & Conflict Columns', '冲突列与诊断信息'),
         cell: info => (
-          <div className="max-w-md break-words font-mono text-[10px] text-muted-foreground">
+          <div className="max-w-md break-words font-mono text-xs text-muted-foreground">
             {info.getValue() || '—'}
           </div>
         )
@@ -391,7 +391,7 @@ export function ActionTestSuiteRunner({
             </h5>
             {result ? (
               <span
-                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-medium ${
+                className={`rounded px-1.5 py-0.5 font-mono text-xs font-medium ${
                   result.allPassed
                     ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                     : 'bg-destructive/15 text-destructive'
@@ -401,7 +401,7 @@ export function ActionTestSuiteRunner({
               </span>
             ) : null}
           </div>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             {t(
               'Executes every case in an isolated in-memory DuckDB sandbox with unconditional rollback and zero production writes.',
               '每个用例在隔离内存 DuckDB 沙盒中执行并强制回滚，不产生任何生产库写入或审计脏记录。'
@@ -438,7 +438,7 @@ export function ActionTestSuiteRunner({
 
       {/* Collapsible Structured Fixture Columns Editor */}
       {onSaveSuite && effectiveSuite ? (
-        <details className="rounded-md border border-border/70 bg-muted/20 px-2.5 py-1.5 text-[11px]">
+        <details className="rounded-md border border-border/70 bg-muted/20 px-2.5 py-1.5 text-xs">
           <summary className="cursor-pointer font-medium text-muted-foreground">
             {t(
               `Sandbox Fixture Table: ${effectiveSuite.targetTable || 'custom SQL'} (${fixtureColumns.length} cols)`,
@@ -448,7 +448,7 @@ export function ActionTestSuiteRunner({
           <div className="mt-2 space-y-2">
             <div className="flex flex-wrap gap-1.5">
               {fixtureColumns.map(col => (
-                <Badge key={col.name} variant="outline" className="gap-1 font-mono text-[10px]">
+                <Badge key={col.name} variant="outline" className="gap-1 font-mono text-xs">
                   {col.name}:{col.sqlType}
                   {col.primaryKey ? ' PK' : ''}
                 </Badge>
@@ -456,13 +456,13 @@ export function ActionTestSuiteRunner({
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <Input
-                className="h-6 w-36 font-mono text-[10px]"
+                className="h-6 w-36 font-mono text-xs"
                 placeholder={t('Column name…', '添加夹具列…')}
                 value={newFixtureColName}
                 onChange={e => setNewFixtureColName(e.target.value)}
               />
               <select
-                className="h-6 rounded border border-border bg-background px-1 font-mono text-[10px]"
+                className="h-6 rounded border border-border bg-background px-1 font-mono text-xs"
                 value={newFixtureColType}
                 onChange={e => setNewFixtureColType(e.target.value)}
               >
@@ -470,7 +470,7 @@ export function ActionTestSuiteRunner({
                   <option key={st} value={st}>{st}</option>
                 ))}
               </select>
-              <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[10px]" onClick={() => void addFixtureColumn()}>
+              <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-xs" onClick={() => void addFixtureColumn()}>
                 <Plus size={10} />
                 {t('Add Column', '添加')}
               </Button>
@@ -489,7 +489,7 @@ export function ActionTestSuiteRunner({
       ) : (
         <div className="overflow-x-auto rounded-md border border-border">
           <table className="w-full border-collapse text-left text-xs">
-            <thead className="border-b border-border bg-muted/50 text-[11px] text-muted-foreground">
+            <thead className="border-b border-border bg-muted/50 text-xs text-muted-foreground">
               {table.getHeaderGroups().map(headerGroup => (
                 <tr key={headerGroup.id}>
                   {headerGroup.headers.map(header => (
@@ -654,7 +654,7 @@ export function ActionTestSuiteRunner({
                 <span className="text-muted-foreground">{t('Caller Roles', '调用角色')}</span>
                 <div className="flex flex-wrap items-center gap-1">
                   {draftCase.roles.map(r => (
-                    <Badge key={r} variant="secondary" className="gap-1 font-mono text-[10px]">
+                    <Badge key={r} variant="secondary" className="gap-1 font-mono text-xs">
                       {r}
                       <button
                         type="button"
@@ -665,7 +665,7 @@ export function ActionTestSuiteRunner({
                     </Badge>
                   ))}
                   <Input
-                    className="h-6 w-36 font-mono text-[10px]"
+                    className="h-6 w-36 font-mono text-xs"
                     placeholder={t('Add role…', '添加角色…')}
                     value={roleDraft}
                     onChange={e => setRoleDraft(e.target.value)}
@@ -684,11 +684,11 @@ export function ActionTestSuiteRunner({
 
               {/* Typed Action Inputs */}
               <div className="space-y-1.5 rounded-md border border-border bg-muted/20 p-2.5">
-                <div className="text-[11px] font-semibold">{t('Action Input Parameters', '动作输入参数')}</div>
+                <div className="text-xs font-semibold">{t('Action Input Parameters', '动作输入参数')}</div>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {Array.from(new Set([...(action?.parameters ?? []).map(p => p.name), ...Object.keys(draftCase.inputs)])).map(pName => (
                     <label key={pName} className="space-y-0.5">
-                      <span className="font-mono text-[10px] text-muted-foreground">{pName}</span>
+                      <span className="font-mono text-xs text-muted-foreground">{pName}</span>
                       <Input
                         className="h-7 font-mono text-xs"
                         value={draftCase.inputs[pName] ?? ''}
@@ -704,12 +704,12 @@ export function ActionTestSuiteRunner({
               {/* Visual Editable Seed Rows Grid */}
               <div className="space-y-1.5 rounded-md border border-border bg-muted/20 p-2.5" data-case-seed-grid="">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold">{t('Initial Seed Rows (DuckDB)', '初始种子行 (DuckDB)')}</span>
+                  <span className="text-xs font-semibold">{t('Initial Seed Rows (DuckDB)', '初始种子行 (DuckDB)')}</span>
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="h-6 px-2 text-[10px]"
+                    className="h-6 px-2 text-xs"
                     onClick={() => {
                       const blank: Record<string, string | null> = {}
                       for (const col of seedColList) blank[col] = ''
@@ -721,10 +721,10 @@ export function ActionTestSuiteRunner({
                   </Button>
                 </div>
                 {seedColList.length === 0 ? (
-                  <p className="text-[11px] text-muted-foreground">{t('Add fixture columns first.', '请先添加夹具表列。')}</p>
+                  <p className="text-xs text-muted-foreground">{t('Add fixture columns first.', '请先添加夹具表列。')}</p>
                 ) : (
                   <div className="overflow-x-auto rounded border border-border bg-background">
-                    <table className="w-full text-left text-[10px]">
+                    <table className="w-full text-left text-xs">
                       <thead className="border-b border-border bg-muted/40">
                         <tr>
                           {seedColList.map(col => (
@@ -742,7 +742,7 @@ export function ActionTestSuiteRunner({
                                 <td key={col} className="px-1.5 py-1">
                                   <div className="flex items-center gap-1">
                                     <Input
-                                      className="h-6 min-w-20 font-mono text-[10px]"
+                                      className="h-6 min-w-20 font-mono text-xs"
                                       disabled={isNull}
                                       placeholder={isNull ? 'NULL' : ''}
                                       value={isNull ? '' : (sRow[col] ?? '')}
@@ -795,14 +795,14 @@ export function ActionTestSuiteRunner({
               {/* Visual Simulate Concurrent DB Edit */}
               <div className="space-y-1.5 rounded-md border border-border bg-muted/20 p-2.5" data-case-concurrent-patch="">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold">
+                  <span className="text-xs font-semibold">
                     {t('Simulate Concurrent DB Edit (optional)', '模拟并发数据库修改（可选）')}
                   </span>
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="h-6 px-2 text-[10px]"
+                    className="h-6 px-2 text-xs"
                     onClick={() =>
                       setPatchEntries(prev => [
                         ...prev,
@@ -817,7 +817,7 @@ export function ActionTestSuiteRunner({
                 {patchEntries.map((pe, pi) => (
                   <div key={`pe-${pi}`} className="flex items-center gap-1.5">
                     <select
-                      className="h-7 w-44 rounded border border-border bg-background px-1.5 font-mono text-[10px]"
+                      className="h-7 w-44 rounded border border-border bg-background px-1.5 font-mono text-xs"
                       value={pe.column}
                       onChange={e => {
                         const next = [...patchEntries]
@@ -833,7 +833,7 @@ export function ActionTestSuiteRunner({
                       ) : null}
                     </select>
                     <Input
-                      className="h-7 flex-1 font-mono text-[10px]"
+                      className="h-7 flex-1 font-mono text-xs"
                       disabled={pe.isNull}
                       placeholder={pe.isNull ? 'NULL' : t('New concurrent value…', '并发写入的新值…')}
                       value={pe.isNull ? '' : pe.value}
@@ -843,7 +843,7 @@ export function ActionTestSuiteRunner({
                         setPatchEntries(next)
                       }}
                     />
-                    <label className="inline-flex cursor-pointer items-center gap-1 text-[10px]">
+                    <label className="inline-flex cursor-pointer items-center gap-1 text-xs">
                       <Checkbox
                         checked={pe.isNull}
                         onCheckedChange={ch => {

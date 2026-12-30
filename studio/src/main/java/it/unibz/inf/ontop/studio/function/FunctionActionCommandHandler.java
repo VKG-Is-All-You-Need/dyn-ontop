@@ -122,6 +122,12 @@ public final class FunctionActionCommandHandler {
                 .put("functionsError", scene.path("functionsError").asText(""))
                 .put("actionsError", scene.path("actionsError").asText(""));
         out.set("suiteReport", suiteReport);
+        String blocker = compileOk ? FunctionActionDraftService.publishBlocker(root, scene) : "Fix the errors above.";
+        out.put("readyToPublish", blocker.isEmpty());
+        if (!blocker.isEmpty()) {
+            out.put("publishBlocker", blocker)
+                    .put("nextStep", "The user cannot publish this draft yet. Fix it, or stage the missing ontology terms with workspace_ontology_propose, before saying it is ready.");
+        }
         return out;
     }
 }

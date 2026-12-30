@@ -60,12 +60,12 @@ export function ColumnMultiSelectChips({
     <div className="space-y-1.5" data-column-chips={dataTestId || 'default'}>
       <div className="flex flex-wrap items-center gap-1">
         {selected.length === 0 ? (
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             {placeholder || t('No columns selected', '未选择列')}
           </span>
         ) : null}
         {selected.map(col => (
-          <Badge key={col} variant="secondary" className="gap-1 pr-1 font-mono text-[10px]">
+          <Badge key={col} variant="secondary" className="gap-1 pr-1 font-mono text-xs">
             {col}
             {!disabled ? (
               <button
@@ -83,7 +83,7 @@ export function ColumnMultiSelectChips({
         {!disabled ? (
           <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger asChild>
-              <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[11px]">
+              <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-xs">
                 <Plus className="mr-1 size-3" />
                 {t('Pick Columns', '选择列')}
               </Button>
@@ -101,7 +101,7 @@ export function ColumnMultiSelectChips({
                           <Check className={`mr-2 size-3.5 ${active ? 'opacity-100' : 'opacity-0'}`} />
                           <span className="flex-1 truncate font-mono text-xs">{col.name}</span>
                           {col.type ? (
-                            <span className="ml-2 text-[10px] text-muted-foreground">{col.type}</span>
+                            <span className="ml-2 text-xs text-muted-foreground">{col.type}</span>
                           ) : null}
                         </CommandItem>
                       )
@@ -115,7 +115,7 @@ export function ColumnMultiSelectChips({
                     type="button"
                     size="sm"
                     variant="ghost"
-                    className="h-6 px-2 text-[11px]"
+                    className="h-6 px-2 text-xs"
                     onClick={() => onChange(availableColumns.map(c => c.name))}
                   >
                     {t('Select all', '全选')}
@@ -124,7 +124,7 @@ export function ColumnMultiSelectChips({
                     type="button"
                     size="sm"
                     variant="ghost"
-                    className="h-6 px-2 text-[11px]"
+                    className="h-6 px-2 text-xs"
                     onClick={() => onChange([])}
                   >
                     {t('Clear', '清空')}

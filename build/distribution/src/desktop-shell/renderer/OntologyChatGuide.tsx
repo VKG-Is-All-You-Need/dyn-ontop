@@ -19,7 +19,8 @@ import {
   pickGuideText,
   type OntologyPromptGroupId
 } from './ontology-guide-catalog'
-import { copyTextWithFallback } from './ontology-ui-bridge'
+import { OntologyPublishBar } from './common/OntologyPublishBar'
+import { copyTextWithFallback, useActiveOntologyProject } from './ontology-ui-bridge'
 
 const GROUP_ICON: Record<OntologyPromptGroupId, React.ComponentType<{ size?: number; className?: string }>> = {
   inspection: Layers,
@@ -109,7 +110,7 @@ export function OntologyChatEmptyState({
                         setSelectedByGroup((current) => ({ ...current, [group.id]: idx }))
                       }
                       className={cn(
-                        'rounded px-1.5 py-0.5 text-[10px] font-medium leading-none transition-colors',
+                        'rounded px-1.5 py-0.5 text-xs font-medium leading-none transition-colors',
                         selectedIndex === idx
                           ? 'bg-card text-foreground shadow-xs'
                           : 'text-muted-foreground hover:text-foreground'
@@ -124,8 +125,8 @@ export function OntologyChatEmptyState({
                 <p className="truncate text-xs font-medium text-foreground">
                   {pickGuideText(preset.title, chinese)}
                 </p>
-                <p className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
-                  {promptText}
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {pickGuideText(group.description, chinese)}
                 </p>
               </div>
               <div className="mt-auto flex items-center gap-1.5 pt-0.5">
@@ -133,7 +134,7 @@ export function OntologyChatEmptyState({
                   type="button"
                   data-ontology-guide-insert={preset.id}
                   onClick={() => onInsertPrompt(promptText)}
-                  className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-muted/40 px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-muted/40 px-2 text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <CornerDownLeft size={11} aria-hidden />
                   <span>{chinese ? '填入' : 'Insert'}</span>
@@ -142,7 +143,7 @@ export function OntologyChatEmptyState({
                   type="button"
                   data-ontology-guide-copy={preset.id}
                   onClick={() => void handleCopy(preset.id, promptText)}
-                  className="inline-flex h-6 items-center gap-1 rounded-md border border-transparent px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-flex h-6 items-center gap-1 rounded-md border border-transparent px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   {isCopied ? <Check size={11} aria-hidden /> : <Copy size={11} aria-hidden />}
                   <span>
@@ -172,6 +173,7 @@ export function OntologyComposerPromptBar({
   disabled?: boolean
 }): React.JSX.Element {
   const chinese = useIntlLocale().startsWith('zh')
+  const project = useActiveOntologyProject(true)
   const [open, setOpen] = useState(false)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -224,7 +226,14 @@ export function OntologyComposerPromptBar({
   }
 
   return (
-    <div ref={containerRef} className="relative mb-1.5 flex items-center justify-between">
+    <div ref={containerRef} className="relative mb-1.5 space-y-1.5">
+      {project ? (
+        <OntologyPublishBar
+          projectId={project.projectId}
+          projectName={project.projectName}
+          onAskAgent={onInsertPrompt}
+        />
+      ) : null}
       <button
         type="button"
         data-ontology-composer-prompts-trigger=""
@@ -232,7 +241,7 @@ export function OntologyComposerPromptBar({
         aria-expanded={open}
         onClick={() => setOpen((current) => !current)}
         className={cn(
-          'inline-flex h-6 items-center gap-1 rounded-md border border-border bg-card px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
+          'inline-flex h-6 items-center gap-1 rounded-md border border-border bg-card px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
           open && 'bg-accent text-foreground'
         )}
       >
@@ -247,7 +256,7 @@ export function OntologyComposerPromptBar({
           data-ontology-composer-prompts-drawer=""
           className="scrollbar-sleek absolute right-0 bottom-full left-0 z-30 mb-1.5 max-h-[min(360px,52dvh)] space-y-3 overflow-y-auto rounded-xl border border-border bg-card p-3 shadow-lg"
         >
-          <p className="text-[11px] leading-relaxed text-muted-foreground">
+          <p className="text-xs leading-relaxed text-muted-foreground">
             {pickGuideText(ONTOLOGY_GUIDE_SUBTITLE, chinese)}
           </p>
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -271,11 +280,8 @@ export function OntologyComposerPromptBar({
                           key={preset.id}
                           className="space-y-1 rounded-md border border-border bg-card p-2"
                         >
-                          <p className="text-[11px] font-medium text-foreground">
+                          <p className="text-xs font-medium text-foreground">
                             {pickGuideText(preset.title, chinese)}
-                          </p>
-                          <p className="line-clamp-2 text-[10px] leading-relaxed text-muted-foreground">
-                            {promptText}
                           </p>
                           <div className="flex items-center gap-1.5 pt-0.5">
                             <button
@@ -285,7 +291,7 @@ export function OntologyComposerPromptBar({
                                 onInsertPrompt(promptText)
                                 setOpen(false)
                               }}
-                              className="inline-flex h-5 items-center gap-1 rounded border border-border bg-muted/40 px-1.5 text-[10px] font-medium text-foreground transition-colors hover:bg-accent"
+                              className="inline-flex h-5 items-center gap-1 rounded border border-border bg-muted/40 px-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
                             >
                               <CornerDownLeft size={10} aria-hidden />
                               <span>{chinese ? '填入' : 'Insert'}</span>
@@ -294,7 +300,7 @@ export function OntologyComposerPromptBar({
                               type="button"
                               data-ontology-drawer-copy={preset.id}
                               onClick={() => void handleCopy(preset.id, promptText)}
-                              className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                              className="inline-flex h-5 items-center gap-1 rounded px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                             >
                               {isCopied ? <Check size={10} aria-hidden /> : <Copy size={10} aria-hidden />}
                               <span>

@@ -18,6 +18,7 @@ import {
 import '@xyflow/react/dist/style.css'
 import {
   Bot,
+  Check,
   FileDiff,
   FolderOpen,
   LayoutGrid,
@@ -27,7 +28,8 @@ import {
   Rocket,
   Save,
   Sparkles,
-  Trash2
+  Trash2,
+  Undo2
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -48,6 +50,7 @@ import {
 } from '@/components/ui/select'
 import { useDocumentDarkTheme } from '@/hooks/theme/use-document-dark-theme'
 import { ProjectFilePicker } from '../common/ProjectFilePicker'
+import { ReviewModeSwitch } from '../common/ReviewModeSwitch'
 import { resolveNamespaceAndPrefix } from '../common/AutoIriInput'
 import type { ColumnOption } from '../common/ColumnMultiSelectChips'
 import type { Request, Result } from '../OntologyWorkspace'
@@ -162,6 +165,30 @@ function PipelineStageNode({ data, selected }: NodeProps<StageFlowNode>): React.
 
 const nodeTypes = { stage: PipelineStageNode }
 
+/** The steps of a staged pipeline in words, one line for each place it starts from. */
+function summarizeDraft(content: string): { name: string; description: string; routes: string[] } | null {
+  try {
+    const spec = JSON.parse(content) as {
+      name?: string
+      description?: string
+      nodes?: { id: string; kind: string; label: string }[]
+      edges?: { source: string; target: string }[]
+    }
+    const nodes = spec.nodes ?? []
+    const edges = spec.edges ?? []
+    const routes = nodes.filter((node) => node.kind === 'source').map((start) => {
+      const reached = [start.id]
+      for (const id of reached) {
+        for (const edge of edges) if (edge.source === id && !reached.includes(edge.target)) reached.push(edge.target)
+      }
+      return reached.map((id) => nodes.find((node) => node.id === id)?.label ?? id).join(' → ')
+    })
+    return { name: spec.name ?? '', description: spec.description ?? '', routes: [...new Set(routes)] }
+  } catch {
+    return null
+  }
+}
+
 export function PipelineBuilderPane({
   projectId,
   projectName,
@@ -172,6 +199,7 @@ export function PipelineBuilderPane({
   revision,
   synthesized,
   hasDraft,
+  hasPrevious,
   selectedNodeId,
   preview,
   busy,
@@ -183,6 +211,7 @@ export function PipelineBuilderPane({
   onRunPreview,
   onMaterialize,
   onDraftAccepted,
+  onRestorePrevious,
   onSendCapsule,
   onImported
 }: {
@@ -195,6 +224,8 @@ export function PipelineBuilderPane({
   revision: string
   synthesized: boolean
   hasDraft: boolean
+  /** An agent replaced an earlier version that is still kept. */
+  hasPrevious: boolean
   selectedNodeId: string | null
   preview: PipelinePreviewPayload | null
   busy: boolean
@@ -204,8 +235,9 @@ export function PipelineBuilderPane({
   onChangePipeline: (next: PipelineSpec) => void
   onSavePipeline: (overrideSpec?: PipelineSpec) => Promise<void>
   onRunPreview: (nodeIdOverride?: string) => Promise<void>
-  onMaterialize: () => Promise<void>
-  onDraftAccepted: (loaded: PipelineSpec, nextRevision: string) => void
+  onMaterialize: (spec?: PipelineSpec) => Promise<void>
+  onDraftAccepted: (loaded: PipelineSpec, nextRevision: string, apply: boolean) => void
+  onRestorePrevious: () => Promise<void>
   onSendCapsule: (capsule: WorkbenchContextCapsule, instruction: string) => Promise<void>
   onImported: (result: Result) => void
 }): React.JSX.Element {
@@ -218,6 +250,7 @@ export function PipelineBuilderPane({
   const [draftModified, setDraftModified] = useState('')
   const [draftRevision, setDraftRevision] = useState('')
   const [acceptingDraft, setAcceptingDraft] = useState(false)
+  const [draftError, setDraftError] = useState('')
   const [sources, setSources] = useState<{ id: string; label: string; category: string }[]>([])
   const [sourceColumnsById, setSourceColumnsById] = useState<Record<string, ColumnOption[]>>({})
   const [sourceTablesById, setSourceTablesById] = useState<Record<string, string[]>>({})
@@ -445,31 +478,36 @@ export function PipelineBuilderPane({
     setInspectorOpen(true)
   }
 
+  const pipelineId = pipeline?.id
+  const readDraft = useCallback(async (): Promise<void> => {
+    if (!pipelineId) return
+    const draftRes = (await request('pipeline-draft-read' as never, { pipelineId })) as unknown as {
+      ok: boolean
+      hasDraft?: boolean
+      originalContent?: string
+      draftContent?: string
+      draftRevision?: string
+    }
+    const found = draftRes.ok && draftRes.hasDraft
+    setDraftOriginal(found ? (draftRes.originalContent ?? '') : '')
+    setDraftModified(found ? (draftRes.draftContent ?? '') : '')
+    setDraftRevision(found ? (draftRes.draftRevision ?? '') : '')
+  }, [pipelineId, request])
+
+  useEffect(() => {
+    void readDraft()
+  }, [hasDraft, readDraft])
+
+  const draftSummary = useMemo(() => (hasDraft ? summarizeDraft(draftModified) : null), [draftModified, hasDraft])
+
   const handleOpenDiff = async (): Promise<void> => {
     const lensesRes = await request('read-config-file', { role: 'lenses' })
     setSavedLensesText(lensesRes.ok ? (lensesRes.content ?? '') : '')
-    if (pipeline) {
-      const draftRes = (await request('pipeline-draft-read' as never, { pipelineId: pipeline.id })) as unknown as {
-        ok: boolean
-        hasDraft?: boolean
-        originalContent?: string
-        draftContent?: string
-        draftRevision?: string
-      }
-      if (draftRes.ok && draftRes.hasDraft) {
-        setDraftOriginal(draftRes.originalContent ?? '')
-        setDraftModified(draftRes.draftContent ?? '')
-        setDraftRevision(draftRes.draftRevision ?? '')
-      } else {
-        setDraftOriginal('')
-        setDraftModified('')
-        setDraftRevision('')
-      }
-    }
+    await readDraft()
     setDiffOpen(true)
   }
 
-  const handleAcceptDraft = async (): Promise<void> => {
+  const handleAcceptDraft = async (apply = false): Promise<void> => {
     if (!pipeline) return
     setAcceptingDraft(true)
     try {
@@ -477,10 +515,14 @@ export function PipelineBuilderPane({
         pipelineId: pipeline.id,
         draftRevision,
         currentRevision: revision
-      })) as unknown as { ok: boolean; pipeline?: PipelineSpec; revision?: string }
+      })) as unknown as { ok: boolean; pipeline?: PipelineSpec; revision?: string; message?: string }
       if (res.ok && res.pipeline) {
-        onDraftAccepted(res.pipeline, res.revision ?? '')
+        setDraftError('')
+        onDraftAccepted(res.pipeline, res.revision ?? '', apply)
         setDiffOpen(false)
+      } else {
+        setDraftError(res.message ?? t('Could not use this draft.', '没能采用这份草稿。'))
+        await readDraft()
       }
     } finally {
       setAcceptingDraft(false)
@@ -649,6 +691,40 @@ export function PipelineBuilderPane({
 
   return (
     <div data-pipeline-builder="" className="flex shrink-0 flex-col border-b border-border bg-background">
+      <div className="px-4 pt-2">
+        <ReviewModeSwitch request={request} chinese={chinese} />
+      </div>
+      {draftSummary ? (
+        <div data-pipeline-draft-bar="" className="space-y-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 space-y-1">
+              <p className="text-sm font-medium">{t(`A new pipeline is waiting: ${draftSummary.name}`, `有一条新流程等你确认：${draftSummary.name}`)}</p>
+              {draftSummary.description ? <p className="text-xs text-muted-foreground">{draftSummary.description}</p> : null}
+            </div>
+            <div className="flex shrink-0 gap-2">
+              <Button type="button" size="sm" data-pipeline-use-draft="" disabled={acceptingDraft || busy} onClick={() => void handleAcceptDraft(true)}>
+                <Check size={13} />
+                {acceptingDraft ? t('Applying…', '正在采用…') : t('Use and apply', '采用并应用到本体')}
+              </Button>
+              <Button type="button" size="sm" variant="outline" data-pipeline-preview-draft="" disabled={acceptingDraft || busy} onClick={() => void handleAcceptDraft()}>
+                {t('Use and preview first', '先采用，看看结果')}
+              </Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => void handleOpenDiff()}>
+                {t('Compare files', '看文件差异')}
+              </Button>
+            </div>
+          </div>
+          <ul className="space-y-1 text-xs">
+            {draftSummary.routes.map((route) => (
+              <li key={route}>{route}</li>
+            ))}
+          </ul>
+          <p className="text-xs text-muted-foreground">
+            {t('It replaces the pipeline below. Applying copies table rows into the project database and prepares the mapping; the ontology changes after you publish.', '采用后会替换下面的流程。应用时会把表格数据放进项目数据库并准备好映射，你发布后本体才会变。')}
+          </p>
+          {draftError ? <p role="alert" className="text-xs text-destructive">{draftError}</p> : null}
+        </div>
+      ) : null}
       {/* Compact toolbar */}
       <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-card/60 px-3 py-1.5">
         {pipelines.length > 0 && pipeline ? (
@@ -660,7 +736,7 @@ export function PipelineBuilderPane({
               <SelectContent>
                 {pipelines.map((p) => (
                   <SelectItem key={p.id} value={p.id}>
-                    {p.name}{p.synthesized ? (chinese ? '（引导）' : ' (starter)') : ''}
+                    {p.name}{p.synthesized ? (chinese ? '' : ' (starter)') : ''}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -681,13 +757,20 @@ export function PipelineBuilderPane({
 
         {synthesized ? (
           <span className="rounded border border-dashed border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
-            {t('Starter', '引导草稿')}
+            {t('Starter', '示例')}
           </span>
+        ) : null}
+
+        {hasPrevious ? (
+          <Button type="button" size="sm" variant="outline" className="h-7 text-xs" data-pipeline-restore="" disabled={busy} title={t('Use and apply the version before the last change of an agent', '换回智能体上次修改前的版本，并重新应用')} onClick={() => void onRestorePrevious()}>
+            <Undo2 size={12} />
+            {t('Previous version', '恢复上一版')}
+          </Button>
         ) : null}
 
         {hasDraft ? (
           <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
-            {t('Draft pending', '有待审草稿')}
+            {t('Draft pending', '有新草稿')}
           </span>
         ) : null}
 
@@ -723,10 +806,10 @@ export function PipelineBuilderPane({
             if (!pipeline) return
             onChangePipeline({ ...pipeline, layout: autoLayoutPipeline(pipeline) })
           }}
-          title={t('Auto-arrange with Dagre', '使用 Dagre 自动排布')}
+          title={t('Auto-arrange with Dagre', '自动排列')}
         >
           <LayoutGrid size={13} />
-          {t('Arrange', '排布')}
+          {t('Arrange', '自动排列')}
         </Button>
 
         <Button
@@ -764,7 +847,7 @@ export function PipelineBuilderPane({
           onClick={() => void handleOpenDiff()}
         >
           <FileDiff size={12} />
-          {t('Lenses & Diff', '透镜对比')}
+          {t('Lenses & Diff', '对比文件')}
         </Button>
 
         <Button
@@ -777,7 +860,7 @@ export function PipelineBuilderPane({
           onClick={() => void onMaterialize()}
         >
           <Rocket size={12} />
-          {t('Compile & Apply', '编译应用')}
+          {t('Compile & Apply', '应用到本体')}
         </Button>
 
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
@@ -810,7 +893,7 @@ export function PipelineBuilderPane({
             }
           >
             <Sparkles size={12} />
-            {t('Agent: Plan Pipeline', '让 Agent 按需求编排管道')}
+            {t('Agent: Plan Pipeline', '让智能体设计流程')}
           </Button>
           <Button
             type="button"
@@ -840,7 +923,7 @@ export function PipelineBuilderPane({
             }
           >
             <Bot size={12} />
-            {t('Agent: Test Samples', '让 Agent 构造边界测试样本')}
+            {t('Agent: Test Samples', '让智能体生成测试数据')}
           </Button>
           <Button
             type="button"
@@ -1003,7 +1086,7 @@ export function PipelineBuilderPane({
         draftOriginalContent={draftOriginal}
         draftModifiedContent={draftModified}
         acceptingDraft={acceptingDraft}
-        onAcceptDraft={handleAcceptDraft}
+        onAcceptDraft={() => handleAcceptDraft()}
       />
 
       {/* Exact folder import dialog preserved for web smoke coverage */}
@@ -1097,7 +1180,7 @@ export function PipelineBuilderPane({
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle>{t('New Pipeline', '新建管道')}</DialogTitle>
-            <DialogDescription>{t('Enter a name for the new dual-track pipeline.', '输入新双轨管道的名称（ID 将自动生成）。')}</DialogDescription>
+            <DialogDescription>{t('Enter a name for the new dual-track pipeline.', '给新的数据加工流程起个名字。')}</DialogDescription>
           </DialogHeader>
           <form className="space-y-3" onSubmit={e => { e.preventDefault(); void handleCreatePipeline() }}>
             <Input value={newPipeName} onChange={e => setNewPipeName(e.target.value)} placeholder={t('Telemetry Cleanup Pipeline', '遥测清洗管道')} required />

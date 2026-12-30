@@ -62,6 +62,8 @@ public class StudioMcpUxRegressionTest {
         assertTrue("inspect must return full spec", inspectBody.path("spec").path("nodes").isArray());
         assertEquals(4, inspectBody.path("spec").path("nodes").size());
 
+        Files.createDirectories(project.resolve(".dyontop"));
+        Files.writeString(project.resolve(".dyontop/review.json"), "{\"confirmEach\":true}");
         // Incremental patch with bare save-as slug "draft" (auto-appends .pipeline.draft.json).
         ObjectNode patch = JSON.createObjectNode();
         ObjectNode upd = patch.putArray("upsertNodes").addObject().put("id", "rev_doc");
@@ -256,11 +258,52 @@ public class StudioMcpUxRegressionTest {
                 catMsg.contains("workspace_function_action_inspect") && catMsg.contains("workspace_ontology_inspect"));
     }
 
+    @Test
+    public void acceptsEquivalentArgumentSpellingsAndNamesTheRefusedOne() throws Exception {
+        Path project = temp.newFolder("proj-names").toPath().toRealPath();
+        Path data = temp.newFolder("data-names").toPath().toRealPath();
+        JsonNode proposal = JSON.readTree(
+                "{\"ops\":[{\"op\":\"UPSERT_CLASS\",\"iri\":\"https://example.org/uni/Student\",\"label\":\"Student\"}]}");
+
+        // Antigravity sends hyphenated names with their own quotes.
+        for (String name : List.of("save-as", "\"save-as\"", "\\\"save-as\\\"", "saveAs", "save_as", "--save-as")) {
+            ObjectNode args = JSON.createObjectNode().put(name, "names");
+            args.set("proposal", proposal);
+            JsonNode response = callMcp(project, data, "workspace_ontology_propose", args);
+            assertFalse(name + " -> " + response, response.path("isError").asBoolean(true));
+            assertEquals("names", body(response).path("saveAs").asText());
+        }
+        JsonNode inspect = callMcp(project, data, "workspace_ontology_inspect",
+                JSON.createObjectNode().put("view", "tbox").put("\"focus-iri\"", "https://example.org/uni/Student"));
+        assertEquals("https://example.org/uni/Student", body(inspect).path("focusIri").asText());
+
+        ObjectNode unknown = JSON.createObjectNode().put("draftName", "names");
+        unknown.set("proposal", proposal);
+        String refusal = respondMcp(project, data, "workspace_ontology_propose", unknown).path("error").path("message").asText();
+        assertTrue(refusal, refusal.contains("draftName") && refusal.contains("proposal, save-as"));
+
+        ObjectNode twice = JSON.createObjectNode().put("save-as", "one").put("saveAs", "two");
+        twice.set("proposal", proposal);
+        assertEquals("Supply save-as once.",
+                respondMcp(project, data, "workspace_ontology_propose", twice).path("error").path("message").asText());
+
+        // Local file paths stay unavailable to tools under every spelling.
+        for (String name : List.of("file", "\"file\"", "--file")) {
+            JsonNode refused = respondMcp(project, data, "workspace_query", JSON.createObjectNode().put(name, "/etc/hostname"));
+            assertTrue(refused.toString(), refused.has("error"));
+            assertFalse(refused.path("error").path("message").asText().contains("Accepted arguments: file"));
+        }
+    }
+
     private static JsonNode body(JsonNode result) throws Exception {
         return JSON.readTree(result.path("content").get(0).path("text").asText());
     }
 
     private static JsonNode callMcp(Path project, Path data, String name, ObjectNode args) throws Exception {
+        return respondMcp(project, data, name, args).path("result");
+    }
+
+    private static JsonNode respondMcp(Path project, Path data, String name, ObjectNode args) throws Exception {
         ObjectNode call = JSON.createObjectNode().put("jsonrpc", "2.0").put("id", 2).put("method", "tools/call");
         call.putObject("params").put("name", name).set("arguments", args);
         String req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}\n"
@@ -273,6 +316,6 @@ public class StudioMcpUxRegressionTest {
         }
         String[] lines = out.toString(StandardCharsets.UTF_8).strip().split("\\R");
         assertEquals(2, lines.length);
-        return JSON.readTree(lines[1]).path("result");
+        return JSON.readTree(lines[1]);
     }
 }

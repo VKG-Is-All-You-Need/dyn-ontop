@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Bot,
+  ChevronDown,
   FileDiff,
   FlaskConical,
   Play,
   Plus,
   RotateCcw,
-  Sparkles,
-  Upload
+  Sparkles
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -29,6 +29,7 @@ import {
   ensureUniqueIri,
   resolveNamespaceAndPrefix
 } from '../common/AutoIriInput'
+import { useOntologyDrafts } from '../common/use-ontology-drafts'
 import type { WorkbenchContextCapsule } from '../context-bus/workbench-context-bus'
 import type { ConceptGraphScene, RelationCatalogPayload } from '../modeler/modeler-types'
 import { ActionDiffDrawer } from './ActionDiffDrawer'
@@ -37,7 +38,6 @@ import { ActionUpdateMatrixEditor } from './ActionUpdateMatrixEditor'
 import { OntologyFunctionEditor } from './OntologyFunctionEditor'
 import {
   ACTION_XSD_DATATYPES,
-  concurrencyBadgeText,
   shortIriName,
   type ActionsDiffPayload,
   type ActionsScenePayload,
@@ -51,14 +51,87 @@ import {
   type VisualActionSpecPayload
 } from './actions-types'
 
+type ListItem = {
+  key: string
+  name: string
+  note: string
+  warning: string
+  active: boolean
+  attribute: Record<string, string>
+  select: () => void
+}
+
+function ItemList({ title, items, empty, isWide }: {
+  title: string
+  items: ListItem[]
+  empty: string
+  isWide: boolean
+}): React.JSX.Element {
+  return (
+    <div className="space-y-1.5">
+      <h4 className="flex items-center justify-between px-1 text-xs font-semibold">
+        <span>{title}</span>
+        <span className="font-normal text-muted-foreground">{items.length}</span>
+      </h4>
+      {items.length === 0 ? <p className="px-1 text-xs text-muted-foreground">{empty}</p> : (
+        <div className={isWide ? 'space-y-1' : 'grid gap-1.5 sm:grid-cols-2'}>
+          {items.map(item => (
+            <button key={item.key} type="button" {...item.attribute} aria-pressed={item.active} onClick={item.select}
+              className={`block w-full min-w-0 rounded-md border px-2.5 py-1.5 text-left transition-colors ${
+                item.active ? 'border-primary/60 bg-primary/10' : 'border-border/60 bg-background/60 hover:bg-accent'
+              }`}>
+              <span className="block truncate text-sm font-medium" title={item.name}>{item.name}</span>
+              {item.note ? <span className="line-clamp-2 text-xs text-muted-foreground" title={item.note}>{item.note}</span> : null}
+              {item.warning ? <span className="text-xs text-amber-800 dark:text-amber-200">{item.warning}</span> : null}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SummaryRow({ label, children }: { label: string; children: React.ReactNode }): React.JSX.Element {
+  return (
+    <div className="grid grid-cols-[72px_minmax(0,1fr)] gap-2 text-sm">
+      <span className="text-muted-foreground">{label}</span>
+      <div className="min-w-0 break-words">{children}</div>
+    </div>
+  )
+}
+
+/** What an Action does, in the order people ask about it. */
+function ActionSummary({ action, functions, t }: {
+  action: ActionsScenePayload['actions'][number]
+  functions: OntologyFunctionItem[]
+  t: (en: string, zh: string) => string
+}): React.JSX.Element {
+  const list = (names: string[]): string => names.join(t(', ', '、')) || '—'
+  const changed = (action.columns ?? []).filter(column => column.updatable).map(column => column.propertyIri ? shortIriName(column.propertyIri) : column.column)
+  const checks = action.functionGuards.map(id => functions.find(fn => fn.id === id) ?? { id, label: id, description: '' })
+  return (
+    <div className="space-y-2">
+      <h4 className="text-base font-semibold break-words">{shortIriName(action.actionIri)}</h4>
+      <SummaryRow label={t('Acts on', '操作对象')}>{shortIriName(action.targetClassIri)}</SummaryRow>
+      <SummaryRow label={t('Changes', '会修改')}>{list(changed)}</SummaryRow>
+      <SummaryRow label={t('Fill in', '需要填写')}>
+        {list(action.parameters.map(item => `${item.name}${item.required ? '' : t(' (optional)', '（可不填）')}`))}
+      </SummaryRow>
+      <SummaryRow label={t('Checks first', '执行前检查')}>
+        {checks.length === 0 ? '—' : checks.map(check => <p key={check.id}>{check.description || check.label || check.id}</p>)}
+      </SummaryRow>
+      <SummaryRow label={t('Who', '谁可以做')}>{list(action.allowedRoles ?? [])}</SummaryRow>
+    </div>
+  )
+}
+
 export function ActionsFunctionsPane({
   projectId,
   projectName,
   request,
   chinese,
   onSendCapsule,
-  onConfigure,
-  onPublished
+  onConfigure
 }: {
   projectId: string
   projectName: string
@@ -66,7 +139,6 @@ export function ActionsFunctionsPane({
   chinese: boolean
   onSendCapsule?: (capsule: WorkbenchContextCapsule, instruction: string) => Promise<void>
   onConfigure: () => void
-  onPublished: () => void
 }): React.JSX.Element {
   const t = useCallback((en: string, zh: string): string => (chinese ? zh : en), [chinese])
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -96,7 +168,8 @@ export function ActionsFunctionsPane({
   const [suiteReport, setSuiteReport] = useState<ActionSuiteRunReport | null>(null)
   const [diffPayload, setDiffPayload] = useState<ActionsDiffPayload | null>(null)
   const [diffOpen, setDiffOpen] = useState(false)
-  const [publishOpen, setPublishOpen] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [editing, setEditing] = useState(false)
   const [newFnOpen, setNewFnOpen] = useState(false)
   const [newActionOpen, setNewActionOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -125,7 +198,14 @@ export function ActionsFunctionsPane({
   const [actRoles, setActRoles] = useState<string[]>(['maintenance_engineer'])
   const [actRoleDraft, setActRoleDraft] = useState('')
 
+  // Why a ref: choosing an item must not re-create the loader, which would read the whole scene again.
+  const selectionRef = useRef({ selectedId, selectedKind })
+  useEffect(() => {
+    selectionRef.current = { selectedId, selectedKind }
+  }, [selectedId, selectedKind])
+
   const selectDefaultItem = useCallback((next: ActionsScenePayload, preserveKind = true): void => {
+    const { selectedId, selectedKind } = selectionRef.current
     if (preserveKind && selectedKind === 'action' && selectedId && next.actions.some(a => a.actionIri === selectedId)) {
       return
     }
@@ -142,25 +222,26 @@ export function ActionsFunctionsPane({
       setSelectedKind(null)
       setSelectedId(null)
     }
-  }, [selectedId, selectedKind])
+  }, [])
 
   const loadScene = useCallback(async () => {
     setBusy(true)
     try {
-      const [res, modRes, catRes] = await Promise.all([
-        request('actions-scene') as unknown as Promise<ActionsScenePayload>,
-        request('modeler-scene').catch(() => null) as Promise<ConceptGraphScene | null>,
-        request('modeler-catalog').catch(() => null) as Promise<RelationCatalogPayload | null>
-      ])
-      if (modRes?.ok) setModelerScene(modRes)
-      if (catRes?.ok) setCatalog(catRes)
+      // Class and column choices are only needed for editing, so the list does not wait for them.
+      void (request('modeler-scene') as unknown as Promise<ConceptGraphScene>).then(result => {
+        if (result.ok) setModelerScene(result)
+      }, () => {})
+      void (request('modeler-catalog') as unknown as Promise<RelationCatalogPayload>).then(result => {
+        if (result.ok) setCatalog(result)
+      }, () => {})
+      const res = (await request('actions-scene')) as unknown as ActionsScenePayload
       if (res.ok) {
         setScene(res)
         selectDefaultItem(res, true)
       } else {
         setNotice({
           kind: 'err',
-          text: res.message ?? t('Could not read actions and functions baseline.', '无法读取动作与本体函数基线。')
+          text: res.message ?? t('Could not read actions and functions baseline.', '无法读取动作和函数。')
         })
       }
     } finally {
@@ -211,6 +292,20 @@ export function ActionsFunctionsPane({
     void loadScene()
   }, [loadScene])
 
+  // An agent can stage a draft, or the draft can be published, while this page is open.
+  const { drafts, publishedSeq } = useOntologyDrafts(projectId)
+  const seenRef = useRef({ publishedSeq, revision: '' })
+  useEffect(() => {
+    if (!scene || busy) return
+    const revision = drafts?.revision ?? ''
+    const seen = seenRef.current
+    seenRef.current = { publishedSeq, revision }
+    const known = revision.split('|')[1] ?? ''
+    if (seen.publishedSeq !== publishedSeq || (seen.revision !== revision && known !== scene.draftRevision)) {
+      void loadScene()
+    }
+  }, [busy, drafts?.revision, loadScene, publishedSeq, scene])
+
   const selectedFunction = useMemo(
     () => (selectedKind === 'function' ? scene?.functions.find(f => f.id === selectedId) ?? null : null),
     [scene, selectedId, selectedKind]
@@ -244,7 +339,7 @@ export function ActionsFunctionsPane({
           kind: 'ok',
           text: t(
             'Starter draft staged in .dyontop/actions (baseline untouched).',
-            '维保示例草稿已暂存至 .dyontop/actions（基线文件未改动）。'
+            '示例已载入，发布后生效。'
           )
         })
       } else {
@@ -267,7 +362,7 @@ export function ActionsFunctionsPane({
           text: res.allPassed
             ? t(
                 `Boundary suite passed (${res.passedCount}/${res.passedCount + res.failedCount}) with zero DB residue.`,
-                `边界测试集全部通过（${res.passedCount}/${res.passedCount + res.failedCount}），沙盒已完整回滚。`
+                `边界测试集全部通过（${res.passedCount}/${res.passedCount + res.failedCount}），没有改动真实数据。`
               )
             : t(
                 `Boundary suite reported ${res.failedCount} failing case(s).`,
@@ -321,7 +416,7 @@ export function ActionsFunctionsPane({
         setScene(res)
         setSelectedKind('function')
         setSelectedId(spec.id)
-        setNotice({ kind: 'ok', text: t(`Function '${spec.id}' staged in draft.`, `函数 '${spec.id}' 已暂存至草稿。`) })
+        setNotice({ kind: 'ok', text: t(`Function '${spec.id}' staged in draft.`, `函数 '${spec.id}' 已保存到草稿。`) })
       } else {
         setNotice({ kind: 'err', text: res.message ?? t('Could not stage function.', '暂存函数失败。') })
       }
@@ -380,40 +475,10 @@ export function ActionsFunctionsPane({
         setScene(res)
         setNotice({
           kind: 'ok',
-          text: t(`Updated concurrency mode to ${mode} in draft.`, `草稿并发锁策略已切换为 ${mode}。`)
+          text: t(`Updated concurrency mode to ${mode} in draft.`, `已保存到草稿。`)
         })
       } else {
         setNotice({ kind: 'err', text: res.message ?? t('Could not update concurrency mode.', '切换并发锁策略失败。') })
-      }
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const handlePublish = async (): Promise<void> => {
-    if (!scene) return
-    setBusy(true)
-    setNotice(null)
-    try {
-      const res = (await request('actions-publish', {
-        expectedDraftRevision: scene.draftRevision,
-        expectedBaseDigests: scene.baseDigests
-      })) as unknown as { ok: boolean; topology?: string; message?: string; code?: string }
-      if (res.ok) {
-        setPublishOpen(false)
-        setSuiteReport(null)
-        await loadScene()
-        onPublished()
-        setNotice({
-          kind: 'ok',
-          text: t(
-            `Published draft to ${res.topology ?? scene.topology} baseline.`,
-            `草稿已按 CAS 校验发布至 ${res.topology ?? scene.topology} 基线。`
-          )
-        })
-      } else {
-        setPublishOpen(false)
-        setNotice({ kind: 'err', text: res.message ?? t('CAS publish failed.', 'CAS 发布失败。') })
       }
     } finally {
       setBusy(false)
@@ -430,7 +495,7 @@ export function ActionsFunctionsPane({
         await loadScene()
         setNotice({
           kind: 'ok',
-          text: t('Draft discarded. Project baseline untouched.', '草稿已丢弃，项目基线保持不变。')
+          text: t('Draft discarded. Project baseline untouched.', '修改已丢弃。')
         })
       } else {
         setNotice({ kind: 'err', text: res.message ?? t('Could not discard draft.', '丢弃草稿失败。') })
@@ -455,7 +520,7 @@ export function ActionsFunctionsPane({
           kind: 'ok',
           text: t(
             `Staged action '${shortIriName(spec.actionIri)}' in .dyontop/actions.`,
-            `动作契约 '${shortIriName(spec.actionIri)}' 已编译并暂存至 .dyontop/actions。`
+            `动作契约 '${shortIriName(spec.actionIri)}' 已保存到草稿。`
           )
         })
       } else {
@@ -498,7 +563,7 @@ export function ActionsFunctionsPane({
         setSuiteReport(null)
         setNotice({
           kind: 'ok',
-          text: t(`Test suite '${nextSuite.id}' staged in draft.`, `测试集 '${nextSuite.id}' 已暂存至草稿。`)
+          text: t(`Test suite '${nextSuite.id}' staged in draft.`, `测试集 '${nextSuite.id}' 已保存到草稿。`)
         })
       } else {
         setNotice({ kind: 'err', text: res.message ?? t('Could not save test suite.', '保存测试集失败。') })
@@ -674,115 +739,83 @@ export function ActionsFunctionsPane({
     }
   }
 
+  const functionItems = (kind: FunctionKind): ListItem[] =>
+    (scene?.functions ?? []).filter(fn => fn.kind === kind).map(fn => ({
+      key: fn.id,
+      name: fn.label || fn.id,
+      note: fn.description ?? '',
+      warning: '',
+      active: selectedKind === 'function' && selectedId === fn.id,
+      attribute: { 'data-actions-fn-item': fn.id },
+      select: () => { setSelectedKind('function'); setSelectedId(fn.id) }
+    }))
+
   return (
     <div ref={rootRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4" data-actions-functions-pane="">
       <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3.5">
         <div className="flex flex-wrap items-center gap-2">
-          <span
-            data-actions-status-badge=""
-            className={`rounded border px-2 py-0.5 font-mono text-[11px] font-medium ${
-              scene?.hasDraft
-                ? 'border-amber-500/45 bg-amber-500/12 text-amber-800 dark:text-amber-200'
-                : 'border-border bg-muted/50 text-muted-foreground'
-            }`}
-          >
-            {scene?.hasDraft
-              ? t(`Draft staged · ${scene.topology}`, `草稿已暂存 · ${scene.topology}`)
-              : t(`Read-only baseline · ${scene?.topology ?? '…'}`, `只读基线 · ${scene?.topology ?? '…'}`)}
-          </span>
-
-          <Button type="button" size="sm" variant="outline" data-actions-new-function="" onClick={openNewFnDialog}>
-            <Plus size={13} />
-            {t('New Function', '新建本体函数')}
-          </Button>
+          <h3 className="mr-auto text-sm font-semibold">
+            {t('Actions and functions', '动作与函数')}
+            <span
+              data-actions-status-badge=""
+              className={`ml-2 text-xs font-normal ${scene?.hasDraft ? 'text-amber-800 dark:text-amber-200' : 'text-muted-foreground'}`}
+            >
+              {scene?.hasDraft ? t('has unpublished changes', '有未发布的修改') : scene ? t('all published', '全部已发布') : ''}
+            </span>
+          </h3>
           <Button type="button" size="sm" variant="outline" data-actions-new-action="" onClick={openNewActionDialog}>
             <Plus size={13} />
-            {t('New Action', '新建动作契约')}
+            {t('New Action', '新建动作')}
           </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            data-actions-load-starter=""
-            disabled={busy}
-            onClick={() => void handleLoadStarter()}
-          >
-            <Sparkles size={13} />
-            {t('Load Maintenance Starter Draft', '载入维保示例草稿')}
+          <Button type="button" size="sm" variant="outline" data-actions-new-function="" onClick={openNewFnDialog}>
+            <Plus size={13} />
+            {t('New Function', '新建函数')}
           </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            data-actions-run-suite=""
-            disabled={busy || !scene?.testSuites.length}
-            onClick={() => void handleRunSuite()}
-          >
-            <Play size={13} />
-            {t('Run Boundary Suite', '运行边界测试集')}
+          <Button type="button" size="sm" variant="ghost" data-actions-more="" aria-expanded={moreOpen} onClick={() => setMoreOpen(open => !open)}>
+            {t('More', '更多')}
+            <ChevronDown size={13} className={moreOpen ? 'rotate-180' : undefined} />
           </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            data-actions-open-diff=""
-            disabled={busy}
-            onClick={() => void handleOpenDiff()}
-          >
-            <FileDiff size={13} />
-            {t('Code Diff', '代码对比')}
-          </Button>
+        </div>
 
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              data-actions-publish=""
-              disabled={busy || !scene?.hasDraft}
-              onClick={() => setPublishOpen(true)}
-            >
-              <Upload size={13} />
-              {t('CAS Publish', '发布草稿')}
+        {moreOpen ? (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/40 p-2">
+            <Button type="button" size="sm" variant="outline" data-actions-run-suite="" disabled={busy || !scene?.testSuites.length} onClick={() => void handleRunSuite()}>
+              <Play size={13} />
+              {t('Run tests', '运行测试')}
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              data-actions-discard=""
-              disabled={busy || !scene?.hasDraft}
-              onClick={() => void handleDiscard()}
-            >
+            <Button type="button" size="sm" variant="outline" data-actions-open-diff="" disabled={busy} onClick={() => void handleOpenDiff()}>
+              <FileDiff size={13} />
+              {t('Compare files', '对比文件')}
+            </Button>
+            <Button type="button" size="sm" variant="outline" data-actions-discard="" disabled={busy || !scene?.hasDraft} onClick={() => void handleDiscard()}>
               <RotateCcw size={13} />
-              {t('Discard', '丢弃草稿')}
+              {t('Discard changes', '丢弃动作和函数的修改')}
             </Button>
+            {onSendCapsule ? (
+              <>
+                <span className="ml-1 inline-flex items-center gap-1 text-xs text-muted-foreground">
+                  <Bot size={13} />
+                  {t('Ask an agent to', '让智能体')}
+                </span>
+                <Button type="button" size="sm" variant="ghost" data-actions-agent="design" onClick={() => sendAgent('design')}>
+                  {t('design functions', '设计函数')}
+                </Button>
+                <Button type="button" size="sm" variant="ghost" data-actions-agent="tests" onClick={() => sendAgent('tests')}>
+                  {t('write tests', '编写测试')}
+                </Button>
+                <Button type="button" size="sm" variant="ghost" data-actions-agent="diagnose" onClick={() => sendAgent('diagnose')}>
+                  {t('find problems', '排查问题')}
+                </Button>
+              </>
+            ) : null}
           </div>
-        </div>
+        ) : null}
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-              <Bot size={12} />
-              {t('Co-pilot (draft only):', '协同副驾（仅注入草稿）：')}
-            </span>
-            <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" data-actions-agent="design" onClick={() => sendAgent('design')}>
-              {t('Design Functions & Guards', '设计函数与校验')}
-            </Button>
-            <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" data-actions-agent="tests" onClick={() => sendAgent('tests')}>
-              {t('Generate Boundary Tests', '生成边界测试集')}
-            </Button>
-            <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" data-actions-agent="diagnose" onClick={() => sendAgent('diagnose')}>
-              {t('Diagnose Preflight Conflict', '诊断预检冲突')}
-            </Button>
-          </div>
-          {notice ? (
-            <span
-              role={notice.kind === 'err' ? 'alert' : 'status'}
-              className={`text-xs ${notice.kind === 'err' ? 'text-destructive' : 'text-muted-foreground'}`}
-            >
-              {notice.text}
-            </span>
-          ) : null}
-        </div>
+        {notice ? (
+          <p role={notice.kind === 'err' ? 'alert' : 'status'} className={`text-xs ${notice.kind === 'err' ? 'text-destructive' : 'text-muted-foreground'}`}>
+            {notice.text}
+          </p>
+        ) : null}
 
         {(scene?.functionsError || scene?.actionsError) ? (
           <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 font-mono text-xs text-destructive">
@@ -791,112 +824,45 @@ export function ActionsFunctionsPane({
           </div>
         ) : null}
 
-        <div className={isWide ? 'grid gap-3 grid-cols-[188px_minmax(0,1fr)]' : 'flex flex-col gap-3'}>
+        <div className={isWide ? 'grid gap-3 grid-cols-[240px_minmax(0,1fr)]' : 'flex flex-col gap-3'}>
           <aside className="min-w-0 space-y-2.5 rounded-lg border border-border bg-muted/20 p-2.5">
-            <div className="space-y-1">
-              <div className="flex items-center justify-between px-1 text-[11px] font-semibold text-muted-foreground">
-                <span>{t('Ontology Functions', '本体函数')}</span>
-                <span className="font-mono">{scene?.functions.length ?? 0}</span>
-              </div>
-              {scene?.functions.length ? (
-                <div className={isWide ? 'space-y-1' : 'flex flex-wrap items-center gap-1.5'}>
-                  {scene.functions.map(fn => {
-                    const active = selectedKind === 'function' && selectedId === fn.id
-                    return (
-                      <button
-                        key={fn.id}
-                        type="button"
-                        data-actions-fn-item={fn.id}
-                        onClick={() => {
-                          setSelectedKind('function')
-                          setSelectedId(fn.id)
-                        }}
-                        className={`flex flex-col items-start gap-1 rounded-md border px-2.5 py-1.5 text-left transition-colors ${
-                          isWide ? 'w-full' : 'max-w-full'
-                        } ${
-                          active
-                            ? 'border-primary/60 bg-primary/10 text-foreground'
-                            : 'border-border/60 bg-background/60 hover:bg-accent'
-                        }`}
-                      >
-                        <span className="max-w-full truncate font-mono text-xs font-medium">{fn.id}</span>
-                        <div className="flex flex-wrap items-center gap-1">
-                          <span className="rounded border border-border bg-background px-1 text-[10px]">
-                            {fn.kind === 'DERIVED_PROPERTY' ? 'DERIVED' : 'GUARD'}
-                          </span>
-                          {fn.sqlPushdownSupported ? (
-                            <span className="rounded border border-emerald-500/35 bg-emerald-500/10 px-1 text-[10px] text-emerald-700 dark:text-emerald-300">
-                              SQL/SPARQL
-                            </span>
-                          ) : (
-                            <span className="rounded border border-border bg-muted px-1 text-[10px] text-muted-foreground">
-                              JVM
-                            </span>
-                          )}
-                        </div>
-                      </button>
-                    )
-                  })}
-                </div>
-              ) : (
-                <p className="px-1 text-[11px] text-muted-foreground">
-                  {t('None configured.', '暂未配置函数。')}
-                </p>
-              )}
-            </div>
-
-            <div className="space-y-1 border-t border-border/70 pt-2">
-              <div className="flex items-center justify-between px-1 text-[11px] font-semibold text-muted-foreground">
-                <span>{t('Action Contracts', '动作契约')}</span>
-                <span className="font-mono">{scene?.actions.length ?? 0}</span>
-              </div>
-              {scene?.actions.length ? (
-                <div className={isWide ? 'space-y-1' : 'flex flex-wrap items-center gap-1.5'}>
-                  {scene.actions.map(act => {
-                    const active = selectedKind === 'action' && selectedId === act.actionIri
-                    return (
-                      <button
-                        key={`${act.actionIri}@${act.actionVersion}`}
-                        type="button"
-                        data-actions-act-item={act.actionIri}
-                        onClick={() => {
-                          setSelectedKind('action')
-                          setSelectedId(act.actionIri)
-                        }}
-                        className={`flex flex-col items-start gap-1 rounded-md border px-2.5 py-1.5 text-left transition-colors ${
-                          isWide ? 'w-full' : 'max-w-full'
-                        } ${
-                          active
-                            ? 'border-primary/60 bg-primary/10 text-foreground'
-                            : 'border-border/60 bg-background/60 hover:bg-accent'
-                        }`}
-                      >
-                        <span className="max-w-full truncate font-mono text-xs font-medium">
-                          {shortIriName(act.actionIri)}
-                        </span>
-                        <span
-                          className={`rounded border px-1 text-[10px] ${
-                            act.weakConcurrency
-                              ? 'border-amber-500/45 bg-amber-500/12 text-amber-800 dark:text-amber-200'
-                              : 'border-border bg-background text-muted-foreground'
-                          }`}
-                        >
-                          {concurrencyBadgeText(act.concurrencyMode, chinese)}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
-              ) : (
-                <p className="px-1 text-[11px] text-muted-foreground">
-                  {t('None configured.', '暂未配置动作契约。')}
-                </p>
-              )}
-            </div>
+            <ItemList title={t('Actions', '动作')} empty={t('None yet.', '还没有动作。')} isWide={isWide}
+              items={(scene?.actions ?? []).map(act => ({
+                key: `${act.actionIri}@${act.actionVersion}`,
+                name: shortIriName(act.actionIri),
+                note: t(`Changes ${shortIriName(act.targetClassIri)}`, `修改 ${shortIriName(act.targetClassIri)}`),
+                warning: act.weakConcurrency ? t('May overwrite others’ edits', '可能覆盖他人的修改') : '',
+                active: selectedKind === 'action' && selectedId === act.actionIri,
+                attribute: { 'data-actions-act-item': act.actionIri },
+                select: () => { setSelectedKind('action'); setSelectedId(act.actionIri) }
+              }))} />
+            <ItemList title={t('Calculations', '计算函数')} empty={t('None yet.', '还没有计算函数。')} isWide={isWide}
+              items={functionItems('DERIVED_PROPERTY')} />
+            <ItemList title={t('Checks before an Action', '动作前的检查')} empty={t('None yet.', '还没有检查。')} isWide={isWide}
+              items={functionItems('PRECONDITION_GUARD')} />
           </aside>
 
           <div className="min-w-0 space-y-4">
-            {selectedFunction ? (
+            {selectedFunction || selectedAction ? (
+              <div className="space-y-3 rounded-lg border border-border bg-background/60 p-4" data-actions-summary="">
+                {selectedAction ? (
+                  <ActionSummary action={selectedAction} functions={scene?.functions ?? []} t={t} />
+                ) : selectedFunction ? (
+                  <div className="space-y-2">
+                    <h4 className="text-base font-semibold break-words">{selectedFunction.label || selectedFunction.id}</h4>
+                    {selectedFunction.description ? <p className="text-sm text-muted-foreground">{selectedFunction.description}</p> : null}
+                    <SummaryRow label={t('Used on', '用在')}>{shortIriName(selectedFunction.targetClassIri)}</SummaryRow>
+                    <SummaryRow label={t('Looks at', '依据')}>{Object.keys(selectedFunction.inputs).join(t(', ', '、')) || '—'}</SummaryRow>
+                    <SummaryRow label={t('Formula', '公式')}><code className="text-xs break-words">{selectedFunction.expression}</code></SummaryRow>
+                  </div>
+                ) : null}
+                <Button type="button" size="sm" variant="outline" data-actions-edit="" aria-expanded={editing} onClick={() => setEditing(open => !open)}>
+                  {editing ? t('Hide details', '收起') : t('Edit and test', '修改和测试')}
+                  <ChevronDown size={13} className={editing ? 'rotate-180' : undefined} />
+                </Button>
+              </div>
+            ) : null}
+            {(selectedFunction || selectedAction) && !editing ? null : selectedFunction ? (
               <OntologyFunctionEditor
                 fn={selectedFunction}
                 classOptions={classOptions}
@@ -939,17 +905,17 @@ export function ActionsFunctionsPane({
               <div className="flex flex-col items-start gap-3 rounded-lg border border-dashed border-border bg-muted/15 p-6">
                 <div className="flex items-center gap-2 text-sm font-semibold">
                   <FlaskConical size={16} />
-                  {t('No Ontology Functions or Action Contracts Configured', '当前项目尚未配置本体函数或动作契约')}
+                  {t('No Actions or functions yet', '还没有动作和函数')}
                 </div>
-                <p className="max-w-xl text-xs text-muted-foreground">
+                <p className="max-w-xl text-sm text-muted-foreground">
                   {t(
-                    'Load the starter draft into .dyontop/actions to inspect derived thermal risk scoring, a precondition safety guard, KEY_AND_MODIFIED_ORIGINALS optimistic locking, and a 5-case DuckDB rollback test suite.',
-                    '点击下方按钮可将维保派单示例草稿载入 .dyontop/actions，包含热风险计算字段、派单安全守卫、KEY_AND_MODIFIED_ORIGINALS 列级乐观锁及 5 用例 DuckDB 回滚边界测试集。磁盘基线文件保持只读。'
+                    'An Action is something people can do to an object, such as approving an order. Create one, ask an agent in the chat, or load an example to look around.',
+                    '动作是人可以对对象做的操作，比如“批准订单”。可以新建一个、在聊天里让智能体设计，或载入示例看看。'
                   )}
                 </p>
-                <Button type="button" size="sm" disabled={busy} onClick={() => void handleLoadStarter()}>
+                <Button type="button" size="sm" disabled={busy} data-actions-load-starter="" onClick={() => void handleLoadStarter()}>
                   <Sparkles size={13} />
-                  {t('Load Maintenance Starter Draft', '载入维保示例草稿')}
+                  {t('Load the maintenance example', '载入设备维保示例')}
                 </Button>
               </div>
             )}
@@ -961,12 +927,12 @@ export function ActionsFunctionsPane({
       <div className="rounded-xl border border-border bg-card">
         <div className="border-b border-border px-4 py-2.5">
           <h3 className="text-sm font-semibold">
-            {t('Published Actions & Runtime Services', '已发布动作与运行时服务')}
+            {t('Run services', '运行服务')}
           </h3>
           <p className="text-xs text-muted-foreground">
             {t(
-              'All business writes execute through audited preflight and explicit user confirmation.',
-              '所有业务写操作均须通过独立预检与人工确认后，在事务内执行并记录审计回执。'
+              'Start these to query data and run Actions. Each run is checked first and needs your confirmation.',
+              '启动后才能查询数据和执行动作。每次执行前都会先检查，并由你确认。'
             )}
           </p>
         </div>
@@ -980,34 +946,12 @@ export function ActionsFunctionsPane({
 
       <ActionDiffDrawer open={diffOpen} onOpenChange={setDiffOpen} chinese={chinese} diff={diffPayload} />
 
-      <Dialog open={publishOpen} onOpenChange={setPublishOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('Publish Functions & Actions Draft (CAS)', 'CAS 发布函数与动作草稿')}</DialogTitle>
-            <DialogDescription>
-              {t(
-                `Target topology: ${scene?.topology ?? 'UNBOUND'}. All boundary test suites and base digests are verified before atomic commit.`,
-                `目标拓扑：${scene?.topology ?? 'UNBOUND'}。提交前将核验全部边界测试集结果与基线摘要一致性。`
-              )}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setPublishOpen(false)}>
-              {t('Cancel', '取消')}
-            </Button>
-            <Button type="button" data-actions-publish-confirm="" disabled={busy} onClick={() => void handlePublish()}>
-              {t('Confirm Publish', '确认发布')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
       <Dialog open={newFnOpen} onOpenChange={setNewFnOpen}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{t('New Ontology Function', '新建本体函数')}</DialogTitle>
             <DialogDescription>
-              {t('Staged in .dyontop/actions without touching baseline files.', '仅暂存至 .dyontop/actions，不改动项目基线。')}
+              {t('Staged in .dyontop/actions without touching baseline files.', '保存后先进草稿，发布后生效。')}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 text-xs">
@@ -1210,7 +1154,7 @@ export function ActionsFunctionsPane({
               </select>
             </label>
             <div className="space-y-1.5 rounded-md border border-border bg-muted/20 p-2.5">
-              <div className="text-[11px] font-medium text-muted-foreground">
+              <div className="text-xs font-medium text-muted-foreground">
                 {t('Initial Updatable Columns', '初始可更新列')}
               </div>
               <div className="flex flex-wrap gap-2">
@@ -1223,7 +1167,7 @@ export function ActionsFunctionsPane({
                     ...actSelectedCols
                   ])
                 ).map(col => (
-                  <label key={col} className="inline-flex cursor-pointer items-center gap-1 font-mono text-[11px]">
+                  <label key={col} className="inline-flex cursor-pointer items-center gap-1 font-mono text-xs">
                     <Checkbox
                       checked={actSelectedCols.includes(col)}
                       onCheckedChange={ch =>
@@ -1269,7 +1213,7 @@ export function ActionsFunctionsPane({
               <span className="text-muted-foreground">{t('Allowed Roles', '允许角色')}</span>
               <div className="flex flex-wrap items-center gap-1">
                 {actRoles.map(r => (
-                  <Badge key={r} variant="secondary" className="gap-1 font-mono text-[10px]">
+                  <Badge key={r} variant="secondary" className="gap-1 font-mono text-xs">
                     {r}
                     {actRoles.length > 1 ? (
                       <button type="button" onClick={() => setActRoles(prev => prev.filter(x => x !== r))}>×</button>
@@ -1277,7 +1221,7 @@ export function ActionsFunctionsPane({
                   </Badge>
                 ))}
                 <Input
-                  className="h-6 w-40 font-mono text-[10px]"
+                  className="h-6 w-40 font-mono text-xs"
                   placeholder={t('Add role…', '添加角色…')}
                   value={actRoleDraft}
                   onChange={e => setActRoleDraft(e.target.value)}

@@ -6,7 +6,8 @@ import { tabGroupBodyAnchorName } from '../../tab-group/retained-pane/tab-group-
 import { useTabGroupOverlayFrame } from '../../tab-group/retained-pane/use-tab-group-overlay-frame'
 import { PaneCard } from '../../tab-group/panel/PaneCard'
 import { appStoreActions } from '@/store/actions'
-import { projectIdFromWorkbenchEntityId } from '../ontology-ui-bridge'
+import { projectIdFromHomeEntityId, projectIdFromWorkbenchEntityId } from '../ontology-ui-bridge'
+import { OntologyProjectHome } from '../home/OntologyProjectHome'
 import { OntologyWorkbenchPane } from './OntologyWorkbenchPane'
 
 const EMPTY_UNIFIED_TABS: readonly Tab[] = []
@@ -46,6 +47,7 @@ const WorkbenchOverlaySlot = memo(function WorkbenchOverlaySlot({
         : { display: 'none' },
     [anchorName, isActive]
   )
+  const homeProjectId = projectIdFromHomeEntityId(tab.entityId)
   const projectId = projectIdFromWorkbenchEntityId(tab.entityId) ?? tab.entityId
 
   return (
@@ -61,13 +63,22 @@ const WorkbenchOverlaySlot = memo(function WorkbenchOverlaySlot({
       }}
     >
       <PaneCard surfaceClassName="bg-background">
-        <OntologyWorkbenchPane
-          projectId={projectId}
-          worktreeId={tab.worktreeId}
-          groupId={groupId ?? tab.groupId}
-          tabLabel={tab.customLabel || tab.label || ''}
-          isActive={isActive}
-        />
+        {homeProjectId ? (
+          <OntologyProjectHome
+            projectId={homeProjectId}
+            worktreeId={tab.worktreeId}
+            groupId={groupId ?? tab.groupId}
+            isActive={isActive}
+          />
+        ) : (
+          <OntologyWorkbenchPane
+            projectId={projectId}
+            worktreeId={tab.worktreeId}
+            groupId={groupId ?? tab.groupId}
+            tabLabel={tab.customLabel || tab.label || ''}
+            isActive={isActive}
+          />
+        )}
       </PaneCard>
     </div>
   )

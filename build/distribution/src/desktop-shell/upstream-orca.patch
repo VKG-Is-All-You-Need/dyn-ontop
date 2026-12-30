@@ -3527,17 +3527,82 @@ index 8bd5bef..62a6eff 100644
      'agent-hooks',
      DSH_MANAGED_HOOKS_FILE_NAME
    )
+diff --git a/src/main/dyontop/dyontop-project-scaffold.ts b/src/main/dyontop/dyontop-project-scaffold.ts
+new file mode 100644
+index 0000000..1d0b262
+--- /dev/null
++++ b/src/main/dyontop/dyontop-project-scaffold.ts
+@@ -0,0 +1,28 @@
++import { createRequire } from 'node:module'
++import { join } from 'node:path'
++import { findDyOntopShellDir } from './dyontop-shell-dir'
++
++type ProjectScaffoldModule = {
++  scaffoldEmptyProject(root: string): Promise<string[]>
++  removeProjectFiles(root: string, created: readonly string[]): Promise<void>
++}
++
++export type DyOntopProjectScaffold = {
++  /** Project-relative files this call created; empty when the folder already held something. */
++  files: string[]
++  undo: () => Promise<void>
++}
++
++/** Give an empty folder the ontology files a new project opens with. */
++export async function scaffoldDyOntopProject(root: string): Promise<DyOntopProjectScaffold> {
++  const shellDir = findDyOntopShellDir()
++  if (!shellDir) {
++    return { files: [], undo: async () => {} }
++  }
++  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: ships beside this build with exactly these exports.
++  const scaffold = createRequire(__filename)(
++    join(shellDir, 'project-scaffold.cjs')
++  ) as ProjectScaffoldModule
++  const files = await scaffold.scaffoldEmptyProject(root)
++  return { files, undo: () => scaffold.removeProjectFiles(root, files) }
++}
+diff --git a/src/main/dyontop/dyontop-shell-dir.ts b/src/main/dyontop/dyontop-shell-dir.ts
+new file mode 100644
+index 0000000..0ec8d7a
+--- /dev/null
++++ b/src/main/dyontop/dyontop-shell-dir.ts
+@@ -0,0 +1,25 @@
++import { existsSync } from 'node:fs'
++import { join } from 'node:path'
++
++let configuredInstallRoot: string | null = null
++
++export function configureDyOntopInstallRoot(installRoot: string): void {
++  configuredInstallRoot = installRoot
++}
++
++/** The packaged Dynamic Ontop modules: a server's sibling folder, or the desktop archive. */
++export function findDyOntopShellDir(): string | null {
++  const candidates = [
++    process.env.DYONTOP_SHELL_DIR?.trim(),
++    configuredInstallRoot ? join(configuredInstallRoot, 'desktop-shell') : '',
++    configuredInstallRoot ? join(configuredInstallRoot, '..', 'desktop-shell') : '',
++    process.resourcesPath ? join(process.resourcesPath, 'app.asar') : ''
++  ].filter((candidate): candidate is string => Boolean(candidate))
++  return (
++    candidates.find(
++      (dir) =>
++        existsSync(join(dir, 'studio-engine-init.cjs')) &&
++        existsSync(join(dir, 'workbench-service.cjs'))
++    ) ?? null
++  )
++}
 diff --git a/src/main/dyontop/dyontop-workbench-host.ts b/src/main/dyontop/dyontop-workbench-host.ts
 new file mode 100644
-index 0000000..0c19475
+index 0000000..234b420
 --- /dev/null
 +++ b/src/main/dyontop/dyontop-workbench-host.ts
-@@ -0,0 +1,123 @@
-+import { existsSync } from 'node:fs'
+@@ -0,0 +1,108 @@
 +import { createRequire } from 'node:module'
 +import { join } from 'node:path'
 +import { isRepoOnCatalogHost } from '../../shared/execution-host/execution-host'
 +import type { RpcContext } from '../runtime/rpc/core'
++import { configureDyOntopInstallRoot, findDyOntopShellDir } from './dyontop-shell-dir'
 +
 +type StudioEngineInitResult = {
 +  engine: string
@@ -3581,22 +3646,6 @@ index 0000000..0c19475
 +
 +let activeService: WorkbenchService | null = null
 +
-+function resolveShellDir(installRoot: string): string | null {
-+  const candidates = [
-+    process.env.DYONTOP_SHELL_DIR?.trim(),
-+    join(installRoot, 'desktop-shell'),
-+    join(installRoot, '..', 'desktop-shell'),
-+    process.resourcesPath ? join(process.resourcesPath, 'app.asar') : ''
-+  ].filter((candidate): candidate is string => Boolean(candidate))
-+  return (
-+    candidates.find(
-+      (dir) =>
-+        existsSync(join(dir, 'studio-engine-init.cjs')) &&
-+        existsSync(join(dir, 'workbench-service.cjs'))
-+    ) ?? null
-+  )
-+}
-+
 +export function configureDyOntopWorkbenchHost(options: {
 +  installRoot: string
 +  userDataPath: string
@@ -3604,7 +3653,8 @@ index 0000000..0c19475
 +  activeService?.disposeAll()
 +  activeService = null
 +
-+  const shellDir = resolveShellDir(options.installRoot)
++  configureDyOntopInstallRoot(options.installRoot)
++  const shellDir = findDyOntopShellDir()
 +  if (!shellDir) {
 +    console.warn('[dyontop] desktop-shell modules not found; ontology RPC unavailable')
 +    return { disposeAll: () => {} }
@@ -4142,6 +4192,143 @@ index f927457..c946e12 100644
    const ipcMain = getPtyIpc()
    const startupPromises = createLocalPtyStartupPromises(options)
    const { getLocalPtyProviderStartupPromise } = startupPromises
+diff --git a/src/main/ipc/repos/local-repo-registration.ts b/src/main/ipc/repos/local-repo-registration.ts
+index 01b11e3..8aa2ab7 100644
+--- a/src/main/ipc/repos/local-repo-registration.ts
++++ b/src/main/ipc/repos/local-repo-registration.ts
+@@ -14,6 +14,12 @@ import { detectRepoLocalMetadata } from '../../repository-icons/repo-icon-autode
+ import { prepareLocalWorktreeRootForRepo } from '../../workspaces/creation/worktree-root-preparation'
+ import { describeWslUncAccessDenied } from '../../wsl/filesystem/wsl-unc-access-denied'
+ import { createLocalProjectRecord } from '../../workspaces/catalog/local-project-record'
++import type { InitializeGitMode } from '../../../shared/repository/creation/initialize-git-mode'
++import {
++  initializeFolderAsGit,
++  upgradeFolderProjectToGit
++} from '../../runtime/repositories/initialize-folder-as-git'
++import { scaffoldDyOntopProject } from '../../dyontop/dyontop-project-scaffold'
+ import { reopenProjectAsFolder } from '../../workspaces/catalog/reopen-project-as-folder'
+ 
+ export async function addLocalRepoFromPath(
+@@ -21,13 +27,26 @@ export async function addLocalRepoFromPath(
+   path: string,
+   kind: 'git' | 'folder' = 'git',
+   displayName?: string,
+-  options?: { preserveExistingKind?: boolean }
++  options?: {
++    preserveExistingKind?: boolean
++    initializeGit?: InitializeGitMode
++    scaffold?: boolean
++  }
+ ): Promise<{ repo: Repo; alreadyExisted: boolean } | { error: string }> {
+   const repoKind = kind === 'folder' ? 'folder' : 'git'
+   if (repoKind === 'git') {
+     await awaitWindowsHostGitEnvironmentReady({ cwd: path })
+   }
+-  const gitInfo = repoKind === 'git' ? await inspectGitRepoForRegistrationAsync(path) : null
++  let gitInfo = repoKind === 'git' ? await inspectGitRepoForRegistrationAsync(path) : null
++  if (gitInfo && !gitInfo.isRepo && !gitInfo.ownershipError && options?.initializeGit) {
++    try {
++      if (await initializeFolderAsGit(path, options.initializeGit, options.scaffold)) {
++        gitInfo = await inspectGitRepoForRegistrationAsync(path)
++      }
++    } catch (error) {
++      return { error: error instanceof Error ? error.message : String(error) }
++    }
++  }
+   if (gitInfo && !gitInfo.isRepo) {
+     return {
+       error:
+@@ -38,10 +57,17 @@ export async function addLocalRepoFromPath(
+   }
+ 
+   const resolvedPath = gitInfo?.rootPath ?? path
++  if (options?.scaffold && resolvedPath === path) {
++    await scaffoldDyOntopProject(path)
++  }
+   const pathKey = normalizeRuntimePathForComparison(path)
+   const reopen = repoKind === 'folder' && !options?.preserveExistingKind
+   const reuse = async (repo: Repo) => ({
+-    repo: reopen ? await reopenProjectAsFolder(store, repo) : repo,
++    repo: reopen
++      ? await reopenProjectAsFolder(store, repo)
++      : repoKind === 'git' && options?.initializeGit
++        ? await upgradeFolderProjectToGit(store, repo)
++        : repo,
+     alreadyExisted: true
+   })
+   const existing = store
+diff --git a/src/main/ipc/repos/repo-creation-handlers.ts b/src/main/ipc/repos/repo-creation-handlers.ts
+index 9eab5eb..9c725fe 100644
+--- a/src/main/ipc/repos/repo-creation-handlers.ts
++++ b/src/main/ipc/repos/repo-creation-handlers.ts
+@@ -28,6 +28,8 @@ import {
+ } from '../../../shared/repository/creation/repo-create-failure-copy'
+ import { emitRepoAdded } from './repo-added-telemetry'
+ import { notifyReposChanged } from './repos-changed-notification'
++import type { InitializeGitMode } from '../../../shared/repository/creation/initialize-git-mode'
++import { scaffoldDyOntopProject } from '../../dyontop/dyontop-project-scaffold'
+ import { addLocalRepoFromPath } from './local-repo-registration'
+ import { restoreOrphanedChats } from '../../runtime/repositories/orphaned-chat-restore'
+ import { getDefaultCreateProjectParent } from '../../runtime/repositories/default-create-project-parent'
+@@ -57,9 +59,18 @@ export function registerRepoCreationHandlers(
+     'repos:add',
+     async (
+       _event,
+-      args: { path: string; kind?: 'git' | 'folder'; displayName?: string }
++      args: {
++        path: string
++        kind?: 'git' | 'folder'
++        displayName?: string
++        initializeGit?: InitializeGitMode
++        scaffold?: boolean
++      }
+     ): Promise<{ repo: Repo } | { error: string }> => {
+-      const result = await addLocalRepoFromPath(store, args.path, args.kind, args.displayName)
++      const result = await addLocalRepoFromPath(store, args.path, args.kind, args.displayName, {
++        initializeGit: args.initializeGit,
++        scaffold: args.scaffold === true
++      })
+       if ('error' in result) {
+         return result
+       }
+@@ -81,7 +92,7 @@ export function registerRepoCreationHandlers(
+     'repos:create',
+     async (
+       _event,
+-      args: { parentPath: string; name: string; kind: 'git' | 'folder' }
++      args: { parentPath: string; name: string; kind: 'git' | 'folder'; scaffold?: boolean }
+     ): Promise<{ repo: Repo } | RepoCreateFailure> => {
+       const name = args.name?.trim() ?? ''
+       const parentPath = args.parentPath?.trim() ?? ''
+@@ -174,6 +185,7 @@ export function registerRepoCreationHandlers(
+         }
+       }
+ 
++      const project = args.scaffold === true ? await scaffoldDyOntopProject(targetPath) : null
+       if (repoKind === 'git') {
+         // The failing Git step controls attribution and commit-only identity hints.
+         let step: 'init' | 'commit' = 'init'
+@@ -181,6 +193,12 @@ export function registerRepoCreationHandlers(
+           // Host Git on purpose: the new repo has no project yet, even inside one.
+           await gitExecFileAsync(['init'], { cwd: targetPath, hostGit: true })
+           step = 'commit'
++          if (project && project.files.length > 0) {
++            await gitExecFileAsync(['add', '--', ...project.files], {
++              cwd: targetPath,
++              hostGit: true
++            })
++          }
+           await gitExecFileAsync(['commit', '--allow-empty', '-m', 'Initial commit'], {
+             cwd: targetPath,
+             // Host Git on purpose: the new repo has no project yet, even inside one.
+@@ -188,6 +206,7 @@ export function registerRepoCreationHandlers(
+           })
+         } catch (err) {
+           // Rollback may remove only what this request created; preserve preexisting folders.
++          await project?.undo()
+           if (createdDir) {
+             await rm(targetPath, { recursive: true, force: true }).catch(() => {})
+           } else if (step === 'commit') {
 diff --git a/src/main/ipc/worktrees/paths/worktree-logic.ts b/src/main/ipc/worktrees/paths/worktree-logic.ts
 index 2f48f70..5cde0c5 100644
 --- a/src/main/ipc/worktrees/paths/worktree-logic.ts
@@ -5440,6 +5627,145 @@ index be109d5..0d94919 100644
  
  type TransferMutation = { workspaceId: string; expectation: RuntimeFileMutationExpectation }
  export type BrowserClientDownloadTransferDependencies = {
+diff --git a/src/main/runtime/construction/lazy-runtime-host-controllers.ts b/src/main/runtime/construction/lazy-runtime-host-controllers.ts
+index 747a3fd..1ae4c47 100644
+--- a/src/main/runtime/construction/lazy-runtime-host-controllers.ts
++++ b/src/main/runtime/construction/lazy-runtime-host-controllers.ts
+@@ -103,6 +103,9 @@ export class LazyRuntimeServerEnvironmentCommands {
+   browseDirectory: RuntimeServerEnvironmentCommands['browseDirectory'] = async (...args) =>
+     (await this.load()).browseDirectory(...args)
+ 
++  createDirectory: RuntimeServerEnvironmentCommands['createDirectory'] = async (...args) =>
++    (await this.load()).createDirectory(...args)
++
+   isGitAvailable: RuntimeServerEnvironmentCommands['isGitAvailable'] = async () =>
+     (await this.load()).isGitAvailable()
+ }
+diff --git a/src/main/runtime/files/server-browse/runtime-server-directory-create.test.ts b/src/main/runtime/files/server-browse/runtime-server-directory-create.test.ts
+new file mode 100644
+index 0000000..843bf93
+--- /dev/null
++++ b/src/main/runtime/files/server-browse/runtime-server-directory-create.test.ts
+@@ -0,0 +1,56 @@
++import { mkdtemp, readFile, realpath, rm, stat, writeFile, mkdir } from 'node:fs/promises'
++import { tmpdir } from 'node:os'
++import { join } from 'node:path'
++import { afterEach, beforeEach, describe, expect, it } from 'vitest'
++import { RuntimeServerEnvironmentCommands } from './runtime-server-environment-commands'
++
++describe('creating a folder in the host browser', () => {
++  const commands = new RuntimeServerEnvironmentCommands()
++  let root: string
++
++  beforeEach(async () => {
++    root = await realpath(await mkdtemp(join(tmpdir(), 'server-dir-create-')))
++  })
++  afterEach(() => rm(root, { recursive: true, force: true }))
++
++  it('creates one folder that the next listing shows', async () => {
++    const result = await commands.createDirectory(root, '  新项目 a ')
++
++    expect(result).toEqual({ created: true, path: join(root, '新项目 a') })
++    expect((await stat(join(root, '新项目 a'))).isDirectory()).toBe(true)
++    expect((await commands.browseDirectory(root)).entries.map((entry) => entry.name)).toEqual([
++      '新项目 a'
++    ])
++  })
++
++  it('reports an existing file or folder and leaves it alone', async () => {
++    await writeFile(join(root, 'notes'), 'keep')
++    await mkdir(join(root, 'project'))
++
++    for (const name of ['notes', 'project']) {
++      expect(await commands.createDirectory(root, name)).toEqual({
++        created: false,
++        reason: 'exists'
++      })
++    }
++    expect(await readFile(join(root, 'notes'), 'utf8')).toBe('keep')
++  })
++
++  it.each(['', '  ', '.', '..', 'a/b', '../escape', 'a\\b', 'a\0b'])(
++    'refuses %j as a folder name',
++    async (name) => {
++      expect(await commands.createDirectory(root, name)).toEqual({
++        created: false,
++        reason: 'invalid-name'
++      })
++      expect((await commands.browseDirectory(root)).entries).toEqual([])
++    }
++  )
++
++  it('does not create missing parents', async () => {
++    expect(await commands.createDirectory(join(root, 'gone'), 'child')).toEqual({
++      created: false,
++      reason: 'parent-missing'
++    })
++  })
++})
+diff --git a/src/main/runtime/files/server-browse/runtime-server-environment-commands.ts b/src/main/runtime/files/server-browse/runtime-server-environment-commands.ts
+index fb72e08..c3f25b1 100644
+--- a/src/main/runtime/files/server-browse/runtime-server-environment-commands.ts
++++ b/src/main/runtime/files/server-browse/runtime-server-environment-commands.ts
+@@ -1,8 +1,13 @@
+-import { readdir, stat } from 'node:fs/promises'
++import { mkdir, readdir, stat } from 'node:fs/promises'
+ import { homedir } from 'node:os'
+ import type { Dirent } from 'node:fs'
+ import { isAbsolute, join, resolve } from 'node:path'
+ import type { DirEntry } from '../../../../shared/file-listing/directory-entry'
++import {
++  isServerDirectoryName,
++  type ServerDirectoryCreateFailure,
++  type ServerDirectoryCreateResult
++} from '../../../../shared/file-listing/server-directory-create'
+ import type { FilesystemPathFlavor } from '../../../../shared/file-access/filesystem-path-flavor'
+ 
+ function resolveServerBrowsePath(pathValue: string): string {
+@@ -22,6 +27,17 @@ function resolveServerBrowsePath(pathValue: string): string {
+   return resolve(homedir(), trimmed)
+ }
+ 
++const CREATE_FAILURES: Readonly<Record<string, ServerDirectoryCreateFailure>> = {
++  EEXIST: 'exists',
++  EACCES: 'denied',
++  EPERM: 'denied',
++  EROFS: 'denied',
++  ENOENT: 'parent-missing',
++  ENOTDIR: 'parent-missing',
++  EINVAL: 'invalid-name',
++  ENAMETOOLONG: 'invalid-name'
++}
++
+ // Follow symlinked directories; Dirent alone reports false. Broken/looped links remain files (ENOENT/ELOOP).
+ async function isBrowseEntryDirectory(dirPath: string, entry: Dirent): Promise<boolean> {
+   if (entry.isDirectory()) {
+@@ -81,6 +97,25 @@ export class RuntimeServerEnvironmentCommands {
+     return { resolvedPath: dirPath, entries: marked, pathFlavor, isGitRepo }
+   }
+ 
++  /** Create one folder inside a browsed directory. Never recursive, so an existing entry is reported, not reused. */
++  async createDirectory(parentPath: string, name: string): Promise<ServerDirectoryCreateResult> {
++    const folderName = name.trim()
++    if (!isServerDirectoryName(folderName)) {
++      return { created: false, reason: 'invalid-name' }
++    }
++    const path = join(resolveServerBrowsePath(parentPath), folderName)
++    try {
++      await mkdir(path)
++      return { created: true, path }
++    } catch (error) {
++      const reason = CREATE_FAILURES[(error as NodeJS.ErrnoException).code ?? '']
++      if (!reason) {
++        throw error
++      }
++      return { created: false, reason }
++    }
++  }
++
+   async isGitAvailable(): Promise<boolean> {
+     const [{ probeGitAvailability }, { gitExecFileAsync }] = await Promise.all([
+       import('../../../git/command-runner/host-routing/git-availability'),
 diff --git a/src/main/runtime/integrations/skill/runtime-bundled-skill-install.ts b/src/main/runtime/integrations/skill/runtime-bundled-skill-install.ts
 index 1adb479..a9393e3 100644
 --- a/src/main/runtime/integrations/skill/runtime-bundled-skill-install.ts
@@ -5496,6 +5822,257 @@ index d89a423..09a73a4 100644
 -  return join(home, 'orca', 'projects')
 +  return join(resolveStudioDataDir(process.env, process.platform, home), 'projects')
  }
+diff --git a/src/main/runtime/repositories/folder-git-initialization.test.ts b/src/main/runtime/repositories/folder-git-initialization.test.ts
+new file mode 100644
+index 0000000..7cd31af
+--- /dev/null
++++ b/src/main/runtime/repositories/folder-git-initialization.test.ts
+@@ -0,0 +1,137 @@
++import { execFileSync } from 'node:child_process'
++import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
++import { tmpdir } from 'node:os'
++import { join } from 'node:path'
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import type { Repo } from '../../../shared/repository/repo-types'
++import type { RuntimeStore } from '../construction/runtime-store-contract'
++
++vi.mock('../../repository-icons/repo-icon-autodetect', () => ({
++  detectRepoLocalMetadata: async () => ({})
++}))
++vi.mock('../../workspaces/creation/worktree-root-preparation', () => ({
++  prepareLocalWorktreeRootForRepo: async () => undefined
++}))
++
++import { RuntimeRepositoryRegistrationController } from './runtime-repository-registration-controller'
++
++function fakeStore() {
++  const repos: Repo[] = []
++  const fake = {
++    getRepos: () => repos,
++    getRepo: (id: string) => repos.find((repo) => repo.id === id),
++    addRepo: (repo: Repo) => {
++      repos.push(repo)
++    },
++    updateRepo: (repo: Repo, updates: Partial<Repo>) => Object.assign(repo, updates),
++    getAllWorktreeMeta: () => ({}),
++    getSettings: () => ({})
++  }
++  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: registration reaches only these members.
++  return Object.assign(fake, { asStore: () => fake as unknown as RuntimeStore })
++}
++
++describe('adding a folder without a repository as a Git project', () => {
++  let root: string
++  let store: ReturnType<typeof fakeStore>
++  const git = (...args: string[]): string =>
++    execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
++  const add = (...args: Parameters<RuntimeRepositoryRegistrationController['add']>) =>
++    new RuntimeRepositoryRegistrationController({
++      getStore: () => store.asStore(),
++      invalidateResolvedWorktrees: () => undefined,
++      invalidateWorktreeScan: () => undefined,
++      notifyReposChanged: () => undefined
++    }).add(...args)
++  const addGit = (initializeGit?: 'if-empty' | 'always') =>
++    add(root, 'git', undefined, undefined, initializeGit ? { initializeGit } : undefined)
++
++  beforeEach(async () => {
++    root = await realpath(await mkdtemp(join(tmpdir(), 'folder-git-init-')))
++    store = fakeStore()
++    for (const role of ['AUTHOR', 'COMMITTER']) {
++      vi.stubEnv(`GIT_${role}_NAME`, 'Test')
++      vi.stubEnv(`GIT_${role}_EMAIL`, 'test@example.com')
++    }
++  })
++  afterEach(async () => {
++    vi.unstubAllEnvs()
++    await rm(root, { recursive: true, force: true })
++  })
++
++  it('initializes an empty folder with a first commit', async () => {
++    const { repo, created } = await addGit('if-empty')
++
++    expect(created).toBe(true)
++    expect(repo).toMatchObject({ path: root, kind: 'git' })
++    expect(git('rev-list', '--count', 'HEAD')).toBe('1')
++  })
++
++  it('upgrades the same folder when it was already added as a plain folder', async () => {
++    const folder = (await add(root, 'folder')).repo
++
++    const { repo, created } = await addGit('if-empty')
++
++    expect(created).toBe(false)
++    expect(repo).toMatchObject({ id: folder.id, kind: 'git' })
++    expect(store.getRepos()).toHaveLength(1)
++  })
++
++  it('asks before initializing a folder that holds files, then leaves them uncommitted', async () => {
++    await writeFile(join(root, 'data.csv'), 'keep')
++
++    await expect(addGit('if-empty')).rejects.toThrow('Not a valid git repository')
++    expect(await readdir(root)).toEqual(['data.csv'])
++
++    expect((await addGit('always')).repo.kind).toBe('git')
++    expect(await readFile(join(root, 'data.csv'), 'utf8')).toBe('keep')
++    expect(git('ls-files')).toBe('')
++  })
++
++  it('starts an empty Git project with committed ontology files', async () => {
++    const shell = await mkdtemp(join(tmpdir(), 'folder-git-shell-'))
++    vi.stubEnv('DYONTOP_SHELL_DIR', shell)
++    for (const name of ['studio-engine-init.cjs', 'workbench-service.cjs']) {
++      await writeFile(join(shell, name), '')
++    }
++    await writeFile(
++      join(shell, 'project-scaffold.cjs'),
++      `const { writeFileSync, readdirSync, rmSync } = require('node:fs')
++module.exports = {
++  scaffoldEmptyProject: async (root) =>
++    readdirSync(root).length ? [] : (writeFileSync(root + '/dyontop.json', '{}'), ['dyontop.json']),
++  removeProjectFiles: async (root, files) => files.forEach((file) => rmSync(root + '/' + file))
++}`
++    )
++    try {
++      await add(root, 'git', undefined, undefined, { initializeGit: 'if-empty', scaffold: true })
++      expect(git('ls-files')).toBe('dyontop.json')
++      expect(git('status', '--porcelain')).toBe('')
++
++      await rm(join(root, '.git'), { recursive: true })
++      await rm(join(root, 'dyontop.json'))
++      store = fakeStore()
++      vi.stubEnv('GIT_AUTHOR_DATE', 'not a date')
++      await expect(
++        add(root, 'git', undefined, undefined, { initializeGit: 'if-empty', scaffold: true })
++      ).rejects.toThrow()
++      expect(await readdir(root)).toEqual([])
++    } finally {
++      await rm(shell, { recursive: true, force: true })
++    }
++  })
++
++  it('never initializes without being asked to', async () => {
++    await expect(addGit()).rejects.toThrow('Not a valid git repository')
++    expect(await readdir(root)).toEqual([])
++  })
++
++  it('leaves an existing broken .git alone', async () => {
++    await mkdir(join(root, '.git'))
++    await writeFile(join(root, '.git', 'HEAD'), 'damaged')
++
++    await expect(addGit('always')).rejects.toThrow('Not a valid git repository')
++    expect(await readdir(join(root, '.git'))).toEqual(['HEAD'])
++    expect(await readFile(join(root, '.git', 'HEAD'), 'utf8')).toBe('damaged')
++  })
++})
+diff --git a/src/main/runtime/repositories/initialize-folder-as-git.ts b/src/main/runtime/repositories/initialize-folder-as-git.ts
+new file mode 100644
+index 0000000..05a02bc
+--- /dev/null
++++ b/src/main/runtime/repositories/initialize-folder-as-git.ts
+@@ -0,0 +1,58 @@
++import { lstat, readdir, stat } from 'node:fs/promises'
++import { join } from 'node:path'
++import type { InitializeGitMode } from '../../../shared/repository/creation/initialize-git-mode'
++import { isFolderRepo } from '../../../shared/repository/repo-kind'
++import type { Repo } from '../../../shared/repository/repo-types'
++import { isENOENT } from '../../filesystem/local-file-io/filesystem-path-containment'
++import type { Store } from '../../persistence/loading-store/store'
++import { resolveClonedFolderConversion } from '../../workspaces/catalog/folder-repo-git-conversion'
++import { scaffoldDyOntopProject } from '../../dyontop/dyontop-project-scaffold'
++import { initializeCreatedGitRepo } from './repository-git-init'
++
++async function hasGitEntry(folderPath: string): Promise<boolean> {
++  try {
++    await lstat(join(folderPath, '.git'))
++    return true
++  } catch (error) {
++    if (isENOENT(error)) {
++      return false
++    }
++    throw error
++  }
++}
++
++/**
++ * Turn a plain folder into a repository. Existing files stay untracked; an empty folder may start
++ * with the ontology files of a new project in its first commit.
++ * Returns false when the mode does not cover this folder. An existing `.git`, even a broken one,
++ * is never touched.
++ */
++export async function initializeFolderAsGit(
++  folderPath: string,
++  mode: InitializeGitMode,
++  scaffold = false
++): Promise<boolean> {
++  const info = await stat(folderPath).catch(() => null)
++  if (!info?.isDirectory() || (await hasGitEntry(folderPath))) {
++    return false
++  }
++  if (mode === 'if-empty' && (await readdir(folderPath)).length > 0) {
++    return false
++  }
++  const project = scaffold ? await scaffoldDyOntopProject(folderPath) : null
++  const failure = await initializeCreatedGitRepo(folderPath, false, project?.files)
++  if (failure) {
++    await project?.undo()
++    throw new Error(failure.error)
++  }
++  return true
++}
++
++/** The user re-added a folder project as Git; upgrade its row when the folder now is a repository root. */
++export async function upgradeFolderProjectToGit(
++  store: Pick<Store, 'getAllWorktreeMeta' | 'updateRepo'>,
++  repo: Repo
++): Promise<Repo> {
++  const conversion = isFolderRepo(repo) ? await resolveClonedFolderConversion(store, repo) : null
++  return (conversion && store.updateRepo(repo, { kind: 'git', ...conversion })) || repo
++}
+diff --git a/src/main/runtime/repositories/repository-git-init.ts b/src/main/runtime/repositories/repository-git-init.ts
+index a8cc1c1..6b544e3 100644
+--- a/src/main/runtime/repositories/repository-git-init.ts
++++ b/src/main/runtime/repositories/repository-git-init.ts
+@@ -8,13 +8,18 @@ import { gitExecFileAsync } from '../../git/command-runner/git-exec-file'
+ 
+ export async function initializeCreatedGitRepo(
+   targetPath: string,
+-  createdDir: boolean
++  createdDir: boolean,
++  /** Files this request just wrote, which belong in the first commit. */
++  files: readonly string[] = []
+ ): Promise<RepoCreateFailure | null> {
+   let step: 'init' | 'commit' = 'init'
+   try {
+     // Host Git on purpose: the new repo has no project yet, even inside one.
+     await gitExecFileAsync(['init'], { cwd: targetPath, hostGit: true })
+     step = 'commit'
++    if (files.length > 0) {
++      await gitExecFileAsync(['add', '--', ...files], { cwd: targetPath, hostGit: true })
++    }
+     await gitExecFileAsync(['commit', '--allow-empty', '-m', 'Initial commit'], {
+       cwd: targetPath,
+       // Host Git on purpose: the new repo has no project yet, even inside one.
+diff --git a/src/main/runtime/repositories/runtime-repository-command-surface.ts b/src/main/runtime/repositories/runtime-repository-command-surface.ts
+index dada811..911bd29 100644
+--- a/src/main/runtime/repositories/runtime-repository-command-surface.ts
++++ b/src/main/runtime/repositories/runtime-repository-command-surface.ts
+@@ -49,6 +49,7 @@ export type RuntimeRepositoryCommandSurface = {
+   scanNestedRepos: RuntimeNestedRepoImport['scan']
+   importNestedRepos: RuntimeNestedRepoImport['import']
+   browseServerDir: RuntimeServerEnvironmentCommands['browseDirectory']
++  createServerDir: RuntimeServerEnvironmentCommands['createDirectory']
+   isGitAvailable: RuntimeServerEnvironmentCommands['isGitAvailable']
+   listSparsePresets: RuntimeRepositorySparsePresets['list']
+   saveSparsePreset: RuntimeRepositorySparsePresets['save']
+@@ -169,6 +170,7 @@ export function installRuntimeRepositoryCommandSurface(
+     scanNestedRepos: nested.scan.bind(nested),
+     importNestedRepos: nested.import.bind(nested),
+     browseServerDir: server.browseDirectory.bind(server),
++    createServerDir: server.createDirectory.bind(server),
+     isGitAvailable: server.isGitAvailable.bind(server),
+     listSparsePresets: sparse.list.bind(sparse),
+     saveSparsePreset: sparse.save.bind(sparse),
 diff --git a/src/main/runtime/repositories/runtime-repository-issue-command.ts b/src/main/runtime/repositories/runtime-repository-issue-command.ts
 index d091a69..ed6a196 100644
 --- a/src/main/runtime/repositories/runtime-repository-issue-command.ts
@@ -5509,6 +6086,139 @@ index d091a69..ed6a196 100644
        source: 'none' as const
      }
    }
+diff --git a/src/main/runtime/repositories/runtime-repository-registration-controller.ts b/src/main/runtime/repositories/runtime-repository-registration-controller.ts
+index 19c46a6..95e71bd 100644
+--- a/src/main/runtime/repositories/runtime-repository-registration-controller.ts
++++ b/src/main/runtime/repositories/runtime-repository-registration-controller.ts
+@@ -21,7 +21,9 @@ import {
+   WslHostWindowsDriveRefusalError,
+   type WslHostWindowsDriveRefusal
+ } from '../../../shared/remote-runtime/wsl-hosts/wsl-host-windows-drive-refusal'
++import type { InitializeGitMode } from '../../../shared/repository/creation/initialize-git-mode'
+ import type { RepoCreateFailure } from '../../../shared/repository/creation/repo-create-failure-copy'
++import { scaffoldDyOntopProject } from '../../dyontop/dyontop-project-scaffold'
+ import { getDefaultCreateProjectParent } from './default-create-project-parent'
+ 
+ type RuntimeRepositoryRegistrationDependencies = {
+@@ -39,7 +41,12 @@ export class RuntimeRepositoryRegistrationController {
+     kind: 'git' | 'folder' = 'git',
+     executionHostId?: ExecutionHostId | null,
+     displayName?: string,
+-    options?: { preserveExistingKind?: boolean; allowWindowsDrive?: boolean }
++    options?: {
++      preserveExistingKind?: boolean
++      allowWindowsDrive?: boolean
++      initializeGit?: InitializeGitMode
++      scaffold?: boolean
++    }
+   ): Promise<{ repo: Repo; created: boolean }> {
+     const store = this.requireStore()
+     if (!isAbsolute(path)) {
+@@ -54,12 +61,17 @@ export class RuntimeRepositoryRegistrationController {
+     if (kind === 'git') {
+       await awaitWindowsHostGitEnvironmentReady({ cwd: path })
+     }
+-    const gitInfo =
+-      kind === 'git'
+-        ? await (
+-            await import('../../git/repositories/discovery/repo-detection')
+-          ).inspectGitRepoForRegistrationAsync(path)
+-        : null
++    const inspectGit = async () =>
++      (
++        await import('../../git/repositories/discovery/repo-detection')
++      ).inspectGitRepoForRegistrationAsync(path)
++    let gitInfo = kind === 'git' ? await inspectGit() : null
++    if (gitInfo && !gitInfo.isRepo && !gitInfo.ownershipError && options?.initializeGit) {
++      const { initializeFolderAsGit } = await import('./initialize-folder-as-git')
++      if (await initializeFolderAsGit(path, options.initializeGit, options.scaffold)) {
++        gitInfo = await inspectGit()
++      }
++    }
+     if (gitInfo && !gitInfo.isRepo) {
+       const { describeWslUncAccessDenied } =
+         await import('../../wsl/filesystem/wsl-unc-access-denied')
+@@ -71,6 +83,9 @@ export class RuntimeRepositoryRegistrationController {
+     }
+     // Store Git's resolved toplevel; symlink aliases/subfolders hide the main checkout as external.
+     const repoPath = gitInfo?.rootPath ?? path
++    if (options?.scaffold && repoPath === path) {
++      await scaffoldDyOntopProject(path)
++    }
+     const sameHostRepos = (): Repo[] =>
+       store.getRepos().filter((repo) => runtimeRepoIsRegistrationCandidate(repo, executionHostId))
+     // Resolved toplevel lets symlink aliases find existing registrations.
+@@ -88,6 +103,10 @@ export class RuntimeRepositoryRegistrationController {
+       (await findProjectAtSameRealPath(sameHostRepos(), repoPath)) ??
+       sameHostRepos().find(isMainCheckout)
+     const reopen = kind === 'folder' && !options?.preserveExistingKind
++    const upgrade = kind === 'git' && options?.initializeGit !== undefined
++    if (existing && upgrade && isFolderRepo(existing)) {
++      return this.upgradeExisting(store, existing, executionHostId)
++    }
+     if (existing) {
+       return this.reuseExisting(store, existing, reopen, executionHostId)
+     }
+@@ -122,6 +141,23 @@ export class RuntimeRepositoryRegistrationController {
+     return { repo: store.getRepo(repo.id) ?? repo, created: true }
+   }
+ 
++  private async upgradeExisting(
++    store: RuntimeStore,
++    existing: Repo,
++    executionHostId: ExecutionHostId | null | undefined
++  ): Promise<{ repo: Repo; created: boolean }> {
++    const { upgradeFolderProjectToGit } = await import('./initialize-folder-as-git')
++    const repo = await upgradeFolderProjectToGit(store, existing)
++    if (!isFolderRepo(repo)) {
++      const { prepareLocalWorktreeRootForRepo } =
++        await import('../../workspaces/creation/worktree-root-preparation')
++      await prepareLocalWorktreeRootForRepo(store, repo)
++      invalidateAuthorizedRootsCache()
++      this.invalidate(repo.id)
++    }
++    return this.reuseExisting(store, repo, false, executionHostId)
++  }
++
+   private async reuseExisting(
+     store: RuntimeStore,
+     existing: Repo,
+@@ -157,7 +193,8 @@ export class RuntimeRepositoryRegistrationController {
+   async create(
+     parentPath: string,
+     name: string,
+-    kind: 'git' | 'folder' = 'git'
++    kind: 'git' | 'folder' = 'git',
++    options?: { scaffold?: boolean }
+   ): Promise<
+     { repo: Repo } | (RepoCreateFailure & { windowsDriveRefusal?: WslHostWindowsDriveRefusal })
+   > {
+@@ -230,10 +267,12 @@ export class RuntimeRepositoryRegistrationController {
+       return repoCreateFailure('prepareDirectoryFailed', { detail: message })
+     }
+ 
++    const project = options?.scaffold ? await scaffoldDyOntopProject(targetPath) : null
+     if (repoKind === 'git') {
+       const { initializeCreatedGitRepo } = await import('./repository-git-init')
+-      const failure = await initializeCreatedGitRepo(targetPath, createdDir)
++      const failure = await initializeCreatedGitRepo(targetPath, createdDir, project?.files)
+       if (failure) {
++        await project?.undo()
+         return failure
+       }
+     }
+diff --git a/src/main/runtime/rpc/callers/teammate-method-classes.json b/src/main/runtime/rpc/callers/teammate-method-classes.json
+index 45aeae6..ebf453a 100644
+--- a/src/main/runtime/rpc/callers/teammate-method-classes.json
++++ b/src/main/runtime/rpc/callers/teammate-method-classes.json
+@@ -929,6 +929,7 @@
+     "diagnostics.memory",
+     "environment.doctor",
+     "files.browseServerDir",
++    "files.createServerDir",
+     "files.hostPathsExist",
+     "folderWorkspace.create",
+     "folderWorkspace.delete",
 diff --git a/src/main/runtime/rpc/methods/dyontop/dyontop-ontology.ts b/src/main/runtime/rpc/methods/dyontop/dyontop-ontology.ts
 new file mode 100644
 index 0000000..6bf54ac
@@ -5553,6 +6263,33 @@ index fa6945d..7f89f38 100644
    // Switch point: a window-fed build publishes no sidebar input.
    ...(ORCA_SIDEBAR_INPUTS_IS_MAIN ? SIDEBAR_INPUT_METHODS : [])
  ] as const
+diff --git a/src/main/runtime/rpc/methods/files/files.ts b/src/main/runtime/rpc/methods/files/files.ts
+index 924cdbf..2785bcc 100644
+--- a/src/main/runtime/rpc/methods/files/files.ts
++++ b/src/main/runtime/rpc/methods/files/files.ts
+@@ -32,7 +32,8 @@ import {
+   FileTreePath,
+   FileUnwatch,
+   ResolveTerminalPath,
+-  ServerDirectoryBrowse
++  ServerDirectoryBrowse,
++  ServerDirectoryCreate
+ } from '../../../../../shared/rpc-contract/filesystem/files-params'
+ import { FILE_SEARCH_METHODS } from './files-search-methods'
+ 
+@@ -231,6 +232,12 @@ export const FILE_METHODS = [
+     handler: async (params, { runtime }) =>
+       runtime.browseServerDir(params.path, { markGitRepos: params.markGitRepos })
+   }),
++  defineMethod({
++    name: 'files.createServerDir',
++    ...notShared('workspace'),
++    params: ServerDirectoryCreate,
++    handler: async (params, { runtime }) => runtime.createServerDir(params.parentPath, params.name)
++  }),
+   ...FILE_MUTATION_METHODS,
+   ...FILE_STAGED_SAVE_METHODS,
+   ...FILE_SEARCH_METHODS,
 diff --git a/src/main/runtime/rpc/methods/mcp-servers.ts b/src/main/runtime/rpc/methods/mcp-servers.ts
 index 3437c6f..e7fe5e6 100644
 --- a/src/main/runtime/rpc/methods/mcp-servers.ts
@@ -5566,6 +6303,40 @@ index 3437c6f..e7fe5e6 100644
                otherBotFolders: []
              })
              const byName = await botToolProblems(home, { remote, signal, only: names })
+diff --git a/src/main/runtime/rpc/methods/projects/repo.ts b/src/main/runtime/rpc/methods/projects/repo.ts
+index 99c051b..c0f56c0 100644
+--- a/src/main/runtime/rpc/methods/projects/repo.ts
++++ b/src/main/runtime/rpc/methods/projects/repo.ts
+@@ -109,13 +109,11 @@ export const REPO_METHODS = [
+     params: RepoPath,
+     handler: async (params, context) => ({
+       repo: projectRepoVisibilityForClient(
+-        await context.runtime.addRepo(
+-          params.path,
+-          params.kind,
+-          undefined,
+-          params.displayName,
+-          params.allowWindowsDrive === true ? { allowWindowsDrive: true } : undefined
+-        ),
++        await context.runtime.addRepo(params.path, params.kind, undefined, params.displayName, {
++          ...(params.allowWindowsDrive === true ? { allowWindowsDrive: true } : {}),
++          ...(params.initializeGit ? { initializeGit: params.initializeGit } : {}),
++          ...(params.scaffold ? { scaffold: true } : {})
++        }),
+         context
+       )
+     })
+@@ -135,7 +133,9 @@ export const REPO_METHODS = [
+     params: RepoCreate,
+     handler: async (params, context) =>
+       projectRepoResultVisibilityForClient(
+-        await context.runtime.createRepo(params.parentPath, params.name, params.kind),
++        await context.runtime.createRepo(params.parentPath, params.name, params.kind, {
++          scaffold: params.scaffold === true
++        }),
+         context
+       )
+   }),
 diff --git a/src/main/runtime/rpc/methods/source-control/bitbucket/bitbucket.ts b/src/main/runtime/rpc/methods/source-control/bitbucket/bitbucket.ts
 index 0471813..51911f7 100644
 --- a/src/main/runtime/rpc/methods/source-control/bitbucket/bitbucket.ts
@@ -7201,6 +7972,33 @@ index 06ae691..9f32d75 100644
  }
  
  function encodeApiKeyEnvelope(kind: ZcodePlanApiKeyEnvelope['kind'], payload: Buffer): string {
+diff --git a/src/preload/api/projects/repository-api.ts b/src/preload/api/projects/repository-api.ts
+index ff8d767..1a77bbe 100644
+--- a/src/preload/api/projects/repository-api.ts
++++ b/src/preload/api/projects/repository-api.ts
+@@ -1,4 +1,5 @@
+ import type { GroupHookCheckResult } from '../../../shared/project/groups/project-group-hooks'
++import type { InitializeGitMode } from '../../../shared/repository/creation/initialize-git-mode'
+ import type { RepoCreateFailure } from '../../../shared/repository/creation/repo-create-failure-copy'
+ import type {
+   CloneTargetArgs,
+@@ -53,6 +54,8 @@ export type RepositoryApi = {
+     path: string
+     kind?: 'git' | 'folder'
+     displayName?: string
++    initializeGit?: InitializeGitMode
++    scaffold?: boolean
+   }) => Promise<{ repo: Repo } | { error: string }>
+   removeForHost: (args: { repoId: string; hostId: string }) => Promise<void>
+   reorder: (args: { orderedIds: string[] }) => Promise<{ status: 'applied' | 'rejected' }>
+@@ -108,6 +111,7 @@ export type RepositoryApi = {
+     parentPath: string
+     name: string
+     kind: 'git' | 'folder'
++    scaffold?: boolean
+   }) => Promise<{ repo: Repo } | RepoCreateFailure>
+   isGitAvailable: () => Promise<boolean>
+   getDefaultCreateProjectParent: () => Promise<string>
 diff --git a/src/preload/index.ts b/src/preload/index.ts
 index debd877..3011fe3 100644
 --- a/src/preload/index.ts
@@ -7887,6 +8685,85 @@ index 70779e8..da8e9fd 100644
      case 'source-control':
        void (
          isFolderWorkspace
+diff --git a/src/renderer/src/components/settings/agents/launch/AgentLaunchSettingsSection.test.tsx b/src/renderer/src/components/settings/agents/launch/AgentLaunchSettingsSection.test.tsx
+new file mode 100644
+index 0000000..ced2e47
+--- /dev/null
++++ b/src/renderer/src/components/settings/agents/launch/AgentLaunchSettingsSection.test.tsx
+@@ -0,0 +1,50 @@
++// @vitest-environment happy-dom
++import { cleanup, render, screen } from '@testing-library/react'
++import { afterEach, expect, it, vi } from 'vitest'
++import { getDefaultSettings } from '../../../../../../shared/orca-profiles/constants'
++import { useAppStore } from '@/store/index'
++import { AgentLaunchSettingsSection } from './AgentLaunchSettingsSection'
++
++const web = vi.hoisted(() => ({ environment: null as { id: string } | null }))
++vi.mock('@/web/runtime/client/web-active-environment-ref', () => ({
++  getActiveWebEnvironmentOrNull: () => web.environment
++}))
++vi.mock('./HostAgentLaunchSettings', () => ({
++  HostAgentLaunchSettings: ({ environmentId }: { environmentId: string }) => (
++    <p>host {environmentId}</p>
++  )
++}))
++vi.mock('./AgentLaunchSettingsCatalog', () => ({
++  AgentLaunchSettingsCatalog: () => <p>this computer</p>
++}))
++
++afterEach(() => {
++  cleanup()
++  web.environment = null
++})
++
++const renderSection = () =>
++  render(
++    <AgentLaunchSettingsSection
++      settings={getDefaultSettings('/home/test')}
++      updateSettings={vi.fn()}
++      hostScope={{ target: { kind: 'local' }, available: true }}
++      renderPermissions={() => null}
++    />
++  )
++
++it('edits the serving host from a browser, where its agents run', () => {
++  web.environment = { id: 'server-1' }
++  useAppStore.setState({
++    runtimeEnvironments: [{ id: 'server-1', name: 'Server', createdAt: 1 }] as never
++  })
++  renderSection()
++  expect(screen.getByText('host server-1')).toBeTruthy()
++})
++
++it('edits this computer in the desktop app', () => {
++  vi.stubGlobal('api', undefined)
++  Object.assign(window, { api: { platform: { get: () => ({ platform: 'linux' }) } } })
++  renderSection()
++  expect(screen.getByText('this computer')).toBeTruthy()
++})
+diff --git a/src/renderer/src/components/settings/agents/launch/AgentLaunchSettingsSection.tsx b/src/renderer/src/components/settings/agents/launch/AgentLaunchSettingsSection.tsx
+index 0f14eb6..abcc617 100644
+--- a/src/renderer/src/components/settings/agents/launch/AgentLaunchSettingsSection.tsx
++++ b/src/renderer/src/components/settings/agents/launch/AgentLaunchSettingsSection.tsx
+@@ -22,6 +22,7 @@ import { SettingsHostScopeUnavailableNotice } from '../../host-scope/SettingsHos
+ import type { SettingsHostScope } from '../../host-scope/settings-host-scope'
+ import { runtimeTargetEnvironmentId } from '@/runtime/rpc/targets/runtime-client-target'
+ import { useTranslate } from '@/i18n/use-translate'
++import { getActiveWebEnvironmentOrNull } from '@/web/runtime/client/web-active-environment-ref'
+ import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
+ import {
+   useAgentPermissionOverrideNotice,
+@@ -40,7 +41,9 @@ export function AgentLaunchSettingsSection({
+   hostScope: SettingsHostScope
+   renderPermissions: AgentPermissionsRenderer
+ }): React.JSX.Element {
+-  const environmentId = runtimeTargetEnvironmentId(hostScope.target)
++  // Why: agents a browser starts run on its serving host, which reads only its own launch settings.
++  const environmentId =
++    runtimeTargetEnvironmentId(hostScope.target) ?? getActiveWebEnvironmentOrNull()?.id ?? null
+   const environment = useAppStateValue((state) =>
+     environmentId ? state.runtimeEnvironments.find((entry) => entry.id === environmentId) : null
+   )
 diff --git a/src/renderer/src/components/settings/page/orca-logo-settings-icon.tsx b/src/renderer/src/components/settings/page/orca-logo-settings-icon.tsx
 index a8646a3..fa20ea2 100644
 --- a/src/renderer/src/components/settings/page/orca-logo-settings-icon.tsx
@@ -7966,6 +8843,527 @@ index c7fc1d1..ecdfddb 100644
    )
  }
  
+diff --git a/src/renderer/src/components/sidebar/host-path-browser/RemoteFileBrowser.tsx b/src/renderer/src/components/sidebar/host-path-browser/RemoteFileBrowser.tsx
+index bd7f219..8dfd74b 100644
+--- a/src/renderer/src/components/sidebar/host-path-browser/RemoteFileBrowser.tsx
++++ b/src/renderer/src/components/sidebar/host-path-browser/RemoteFileBrowser.tsx
+@@ -11,6 +11,7 @@ import { cn } from '@/lib/class-names'
+ import { filterEntries, type DirEntry } from './remote-file-browser-entry-actions'
+ import { RemoteFileBrowserBreadcrumbs } from './RemoteFileBrowserBreadcrumbs'
+ import { RemoteFileBrowserEntryList } from './RemoteFileBrowserEntryList'
++import { RemoteFileBrowserNewFolder } from './RemoteFileBrowserNewFolder'
+ import { initialRemoteFileBrowserHighlight } from './remote-file-browser-highlight'
+ import type { PreviewState } from './remote-file-browser-path-preview-resolver'
+ import { useRemoteFileBrowserFilterKeyCommands } from './use-remote-file-browser-filter-key-commands'
+@@ -63,7 +64,10 @@ export function RemoteFileBrowser({
+   const fileHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+   const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+ 
+-  const { fetchListing, homePathRef } = useRemoteFileBrowserListing(targetId, runtimeEnvironmentId)
++  const { fetchListing, homePathRef, forgetListings } = useRemoteFileBrowserListing(
++    targetId,
++    runtimeEnvironmentId
++  )
+ 
+   const clearFileHint = useCallback(() => {
+     if (fileHintTimerRef.current) {
+@@ -280,6 +284,12 @@ export function RemoteFileBrowser({
+   // Disable Select while previewing another path so visible and selected directories cannot disagree.
+   const selectDisabled = loading || (isPreviewActive && filter !== '')
+ 
++  // SSH targets browse over their own channel, and the Windows drive list is not a folder.
++  const canCreateFolder =
++    runtimeEnvironmentId !== undefined &&
++    targetId === undefined &&
++    !(pathFlavor === 'win32' && resolvedPath === '/')
++
+   return (
+     <div ref={setBrowserRootRef} className="flex flex-col gap-2 min-w-0 w-full">
+       <RemoteFileBrowserBreadcrumbs
+@@ -363,6 +373,18 @@ export function RemoteFileBrowser({
+               { value0: resolvedPath }
+             )}
+       </p>
++      {canCreateFolder && (
++        <RemoteFileBrowserNewFolder
++          key={resolvedPath}
++          runtimeEnvironmentId={runtimeEnvironmentId}
++          parentPath={resolvedPath}
++          disabled={selectDisabled || error !== null}
++          onCreated={(path) => {
++            forgetListings()
++            navigate(path)
++          }}
++        />
++      )}
+       <div className="flex items-center justify-end gap-2">
+         <Button variant="outline" size="sm" className="h-7 text-xs" onClick={onCancel}>
+           {t('auto.components.sidebar.RemoteFileBrowser.f8b1deb1a4', 'Cancel')}
+diff --git a/src/renderer/src/components/sidebar/host-path-browser/RemoteFileBrowserNewFolder.tsx b/src/renderer/src/components/sidebar/host-path-browser/RemoteFileBrowserNewFolder.tsx
+new file mode 100644
+index 0000000..c9e5667
+--- /dev/null
++++ b/src/renderer/src/components/sidebar/host-path-browser/RemoteFileBrowserNewFolder.tsx
+@@ -0,0 +1,196 @@
++import type React from 'react'
++import { useEffect, useRef, useState } from 'react'
++import { FolderPlus, LoaderCircle } from 'lucide-react'
++import { Button } from '@/components/ui/button'
++import { isImeOwnedKeyboardEvent } from '@/lib/text-input/ime/ime-composition-keyboard-event'
++import { ImeInput } from '@/lib/text-input/ime/ime-text-field'
++import { useTranslate } from '@/i18n/use-translate'
++import { readIpcErrorDetail } from '@/runtime/errors/ipc-error'
++import { createRuntimeServerDirectory } from '@/runtime/files/reads/runtime-server-directory-browser'
++import {
++  isServerDirectoryName,
++  type ServerDirectoryCreateFailure
++} from '../../../../../shared/file-listing/server-directory-create'
++
++type RemoteFileBrowserNewFolderProps = {
++  runtimeEnvironmentId: string
++  parentPath: string
++  disabled: boolean
++  onCreated: (path: string) => void
++}
++
++export function RemoteFileBrowserNewFolder({
++  runtimeEnvironmentId,
++  parentPath,
++  disabled,
++  onCreated
++}: RemoteFileBrowserNewFolderProps): React.JSX.Element {
++  const t = useTranslate()
++  const [open, setOpen] = useState(false)
++  const [name, setName] = useState('')
++  const [creating, setCreating] = useState(false)
++  const [error, setError] = useState<string | null>(null)
++
++  const rowRef = useRef<HTMLDivElement>(null)
++
++  const failureText = (reason: ServerDirectoryCreateFailure): string => {
++    switch (reason) {
++      case 'exists':
++        return t(
++          'auto.components.sidebar.RemoteFileBrowser.newFolderExists',
++          'Something with this name already exists here.'
++        )
++      case 'denied':
++        return t(
++          'auto.components.sidebar.RemoteFileBrowser.newFolderDenied',
++          'You do not have permission to create a folder here.'
++        )
++      case 'parent-missing':
++        return t(
++          'auto.components.sidebar.RemoteFileBrowser.newFolderParentMissing',
++          'This location no longer exists.'
++        )
++      case 'invalid-name':
++        return t(
++          'auto.components.sidebar.RemoteFileBrowser.newFolderInvalid',
++          'Enter a name without slashes.'
++        )
++    }
++  }
++
++  const close = (): void => {
++    setOpen(false)
++    setName('')
++    setError(null)
++  }
++
++  // Why window capture: the dialog closes on Escape from a document capture listener, before React sees it.
++  useEffect(() => {
++    if (!open) {
++      return
++    }
++    const closeOnEscape = (event: KeyboardEvent): void => {
++      if (
++        event.key === 'Escape' &&
++        !isImeOwnedKeyboardEvent(event) &&
++        event.target instanceof Node &&
++        rowRef.current?.contains(event.target)
++      ) {
++        event.preventDefault()
++        event.stopPropagation()
++        close()
++      }
++    }
++    window.addEventListener('keydown', closeOnEscape, { capture: true })
++    return () => window.removeEventListener('keydown', closeOnEscape, { capture: true })
++  }, [open])
++
++  const create = async (): Promise<void> => {
++    const folderName = name.trim()
++    if (creating || disabled) {
++      return
++    }
++    if (!isServerDirectoryName(folderName)) {
++      setError(failureText('invalid-name'))
++      return
++    }
++    setCreating(true)
++    setError(null)
++    try {
++      const result = await createRuntimeServerDirectory(
++        runtimeEnvironmentId,
++        parentPath,
++        folderName
++      )
++      if (result.created) {
++        close()
++        onCreated(result.path)
++      } else {
++        setError(failureText(result.reason))
++      }
++    } catch (err) {
++      setError(readIpcErrorDetail(err) ?? String(err))
++    } finally {
++      setCreating(false)
++    }
++  }
++
++  if (!open) {
++    return (
++      <Button
++        type="button"
++        variant="ghost"
++        size="sm"
++        className="h-7 self-start text-xs"
++        disabled={disabled}
++        onClick={() => setOpen(true)}
++      >
++        <FolderPlus className="size-3.5" />
++        {t('auto.components.sidebar.RemoteFileBrowser.newFolder', 'New folder')}
++      </Button>
++    )
++  }
++
++  return (
++    <div ref={rowRef} className="flex flex-col gap-1">
++      <div className="flex items-center gap-2">
++        <ImeInput
++          type="text"
++          autoFocus
++          value={name}
++          disabled={creating}
++          onChange={(event) => {
++            setName(event.target.value)
++            setError(null)
++          }}
++          onKeyDown={(event) => {
++            if (event.key === 'Enter') {
++              event.preventDefault()
++              void create()
++            }
++          }}
++          aria-label={t(
++            'auto.components.sidebar.RemoteFileBrowser.newFolderName',
++            'New folder name'
++          )}
++          placeholder={t(
++            'auto.components.sidebar.RemoteFileBrowser.newFolderName',
++            'New folder name'
++          )}
++          aria-invalid={error !== null}
++          aria-describedby={error ? 'remote-file-browser-new-folder-error' : undefined}
++          className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
++        />
++        <Button
++          type="button"
++          size="sm"
++          className="h-7 text-xs"
++          disabled={creating || disabled || name.trim() === ''}
++          onClick={() => void create()}
++        >
++          {creating && <LoaderCircle className="size-3.5 animate-spin" />}
++          {t('auto.components.sidebar.RemoteFileBrowser.newFolderCreate', 'Create')}
++        </Button>
++        <Button
++          type="button"
++          variant="ghost"
++          size="sm"
++          className="h-7 text-xs"
++          disabled={creating}
++          onClick={close}
++        >
++          {t('auto.components.sidebar.RemoteFileBrowser.f8b1deb1a4', 'Cancel')}
++        </Button>
++      </div>
++      {error && (
++        <p
++          id="remote-file-browser-new-folder-error"
++          role="alert"
++          className="px-0.5 text-[11px] text-destructive [overflow-wrap:anywhere]"
++        >
++          {error}
++        </p>
++      )}
++    </div>
++  )
++}
+diff --git a/src/renderer/src/components/sidebar/host-path-browser/use-remote-file-browser-listing.ts b/src/renderer/src/components/sidebar/host-path-browser/use-remote-file-browser-listing.ts
+index bf9a809..9d3df85 100644
+--- a/src/renderer/src/components/sidebar/host-path-browser/use-remote-file-browser-listing.ts
++++ b/src/renderer/src/components/sidebar/host-path-browser/use-remote-file-browser-listing.ts
+@@ -15,6 +15,8 @@ export type FetchListing = (dirPath: string) => Promise<BrowseResult>
+ export type RemoteFileBrowserListing = {
+   fetchListing: FetchListing
+   homePathRef: RefObject<string | null>
++  /** Drop cached listings after a folder was added on the host. */
++  forgetListings: () => void
+ }
+ 
+ export function useRemoteFileBrowserListing(
+@@ -55,7 +57,9 @@ export function useRemoteFileBrowserListing(
+     [runtimeEnvironmentId, targetId]
+   )
+ 
+-  return { fetchListing, homePathRef }
++  const forgetListings = useCallback(() => listingCacheRef.current.clear(), [])
++
++  return { fetchListing, homePathRef, forgetListings }
+ }
+ 
+ function requireRuntimeEnvironmentId(runtimeEnvironmentId: string | undefined): string {
+diff --git a/src/renderer/src/components/sidebar/project-admission/create/useCreateRepo.ts b/src/renderer/src/components/sidebar/project-admission/create/useCreateRepo.ts
+index 9af6653..80e508c 100644
+--- a/src/renderer/src/components/sidebar/project-admission/create/useCreateRepo.ts
++++ b/src/renderer/src/components/sidebar/project-admission/create/useCreateRepo.ts
+@@ -116,7 +116,8 @@ export function useCreateRepo(
+                 {
+                   parentPath,
+                   name,
+-                  kind
++                  kind,
++                  scaffold: true
+                 },
+                 // Creating a repo is the user's act: it may wake an idle-stopped WSL host (#46567).
+                 { timeoutMs: 60_000, wake: true }
+@@ -124,7 +125,8 @@ export function useCreateRepo(
+             : await window.api.repos.create({
+                 parentPath,
+                 name,
+-                kind
++                kind,
++                scaffold: true
+               })
+         if (!isCurrent()) {
+           return
+diff --git a/src/renderer/src/components/sidebar/project-admission/dialog/NonGitFolderDialog.tsx b/src/renderer/src/components/sidebar/project-admission/dialog/NonGitFolderDialog.tsx
+index e2da2f9..37e2104 100644
+--- a/src/renderer/src/components/sidebar/project-admission/dialog/NonGitFolderDialog.tsx
++++ b/src/renderer/src/components/sidebar/project-admission/dialog/NonGitFolderDialog.tsx
+@@ -79,6 +79,8 @@ const NonGitFolderDialog = React.memo(function NonGitFolderDialog() {
+     runtimeEnvironmentId &&
+     (runtimeEnvironments.find((environment) => environment.id === runtimeEnvironmentId)?.name ||
+       runtimeEnvironmentId)
++  // An SSH folder belongs to another machine's Git, which this add cannot initialize.
++  const canInitializeGit = connectionId === '' && folderPath !== ''
+   const checkedHostDescription = connectionId
+     ? t(
+         'auto.components.sidebar.NonGitFolderDialog.9a766f33ac',
+@@ -92,72 +94,76 @@ const NonGitFolderDialog = React.memo(function NonGitFolderDialog() {
+         )
+       : t('auto.components.sidebar.NonGitFolderDialog.8851b77327', 'This path was checked locally.')
+ 
+-  const handleConfirm = useCallback(() => {
+-    if (connectionId && folderPath) {
+-      void (async () => {
+-        try {
+-          const stateBeforeAdd = useAppStore.getState()
+-          const { repo, ownerOptions } = await addSshFolderProject({
+-            connectionId,
+-            runtimeEnvironmentId: runtimeEnvironmentId || null,
+-            remotePath: folderPath,
+-            displayName
+-          })
+-          const state = useAppStore.getState()
+-          const hadProjectBeforeAdd = stateBeforeAdd.repos.length > 0
+-          const onboardingBeforeAdd = await markOnboardingProjectAdded('addedFolder')
+-          await state.fetchWorktrees(repo.id, ownerOptions)
+-          // Reveal the synthetic folder workspace so successful adds show a visible result, matching local folders.
+-          const folderWorktree = selectWorktreesByRepo(useAppStore.getState())[repo.id]?.find(
+-            (worktree) => worktree.hostId === ownerOptions.executionHostId
+-          )
+-          if (folderWorktree) {
+-            // SSH adds can bypass addNonGitFolder after onboarding dismissal; resolve the default agent here too.
+-            const launch = await resolveDismissedOnboardingFolderAgentLaunch({
+-              worktreeId: folderWorktree.id,
+-              store: useAppStore.getState(),
+-              onboarding: onboardingBeforeAdd,
+-              hasExistingProject: hadProjectBeforeAdd,
+-              executionHostId: ownerOptions.executionHostId ?? connectionId
+-            })
+-            await revealOnboardingFolderWithAgentLaunch({
+-              worktreeId: folderWorktree.id,
+-              executionHostId: ownerOptions.executionHostId,
+-              launch
++  const handleConfirm = useCallback(
++    (initializeGit: boolean) => {
++      if (connectionId && folderPath) {
++        void (async () => {
++          try {
++            const stateBeforeAdd = useAppStore.getState()
++            const { repo, ownerOptions } = await addSshFolderProject({
++              connectionId,
++              runtimeEnvironmentId: runtimeEnvironmentId || null,
++              remotePath: folderPath,
++              displayName
+             })
++            const state = useAppStore.getState()
++            const hadProjectBeforeAdd = stateBeforeAdd.repos.length > 0
++            const onboardingBeforeAdd = await markOnboardingProjectAdded('addedFolder')
++            await state.fetchWorktrees(repo.id, ownerOptions)
++            // Reveal the synthetic folder workspace so successful adds show a visible result, matching local folders.
++            const folderWorktree = selectWorktreesByRepo(useAppStore.getState())[repo.id]?.find(
++              (worktree) => worktree.hostId === ownerOptions.executionHostId
++            )
++            if (folderWorktree) {
++              // SSH adds can bypass addNonGitFolder after onboarding dismissal; resolve the default agent here too.
++              const launch = await resolveDismissedOnboardingFolderAgentLaunch({
++                worktreeId: folderWorktree.id,
++                store: useAppStore.getState(),
++                onboarding: onboardingBeforeAdd,
++                hasExistingProject: hadProjectBeforeAdd,
++                executionHostId: ownerOptions.executionHostId ?? connectionId
++              })
++              await revealOnboardingFolderWithAgentLaunch({
++                worktreeId: folderWorktree.id,
++                executionHostId: ownerOptions.executionHostId,
++                launch
++              })
++            }
++          } catch (err) {
++            // Direct server calls bypass store error toasts; surface failures here.
++            toast.error(
++              err instanceof Error
++                ? err.message
++                : translate(
++                    'auto.components.sidebar.NonGitFolderDialog.c49fb13492',
++                    'Failed to add folder on this host'
++                  )
++            )
+           }
+-        } catch (err) {
+-          // Direct server calls bypass store error toasts; surface failures here.
+-          toast.error(
+-            err instanceof Error
+-              ? err.message
+-              : translate(
+-                  'auto.components.sidebar.NonGitFolderDialog.c49fb13492',
+-                  'Failed to add folder on this host'
+-                )
+-          )
+-        }
+-      })()
+-    } else if (folderPath) {
+-      // Reported before closeModal, whose eviction would otherwise settle the waiting add as none.
+-      reportNonGitFolderAdd(
+-        modalData,
+-        addNonGitFolder(folderPath, {
+-          runtimeEnvironmentId: runtimeEnvironmentId || null,
+-          ...(displayName ? { displayName } : {})
+-        })
+-      )
+-    }
+-    closeModal()
+-  }, [
+-    addNonGitFolder,
+-    closeModal,
+-    displayName,
+-    folderPath,
+-    connectionId,
+-    runtimeEnvironmentId,
+-    modalData
+-  ])
++        })()
++      } else if (folderPath) {
++        // Reported before closeModal, whose eviction would otherwise settle the waiting add as none.
++        reportNonGitFolderAdd(
++          modalData,
++          addNonGitFolder(folderPath, {
++            runtimeEnvironmentId: runtimeEnvironmentId || null,
++            ...(displayName ? { displayName } : {}),
++            ...(initializeGit ? { initializeGit: 'always' as const } : {})
++          })
++        )
++      }
++      closeModal()
++    },
++    [
++      addNonGitFolder,
++      closeModal,
++      displayName,
++      folderPath,
++      connectionId,
++      runtimeEnvironmentId,
++      modalData
++    ]
++  )
+ 
+   const handleOpenChange = useCallback(
+     (open: boolean) => {
+@@ -177,13 +183,23 @@ const NonGitFolderDialog = React.memo(function NonGitFolderDialog() {
+       >
+         <DialogHeader>
+           <DialogTitle className="text-sm">
+-            {t('auto.components.sidebar.NonGitFolderDialog.e52454b7f6', 'Open as Folder')}
++            {canInitializeGit
++              ? t(
++                  'auto.components.sidebar.NonGitFolderDialog.notGitTitle',
++                  'This folder has no Git repository yet'
++                )
++              : t('auto.components.sidebar.NonGitFolderDialog.e52454b7f6', 'Open as Folder')}
+           </DialogTitle>
+           <DialogDescription className="text-xs">
+-            {t(
+-              'auto.components.sidebar.NonGitFolderDialog.8fba4b8cbb',
+-              "This folder isn't a Git repository. You'll have the editor, terminal, and search, but Git-based features won't be available."
+-            )}
++            {canInitializeGit
++              ? t(
++                  'auto.components.sidebar.NonGitFolderDialog.initializeHelp',
++                  'Initialize Git here to use branches and worktrees. Your files are not changed or committed. Or open it as a plain folder without Git features.'
++                )
++              : t(
++                  'auto.components.sidebar.NonGitFolderDialog.8fba4b8cbb',
++                  "This folder isn't a Git repository. You'll have the editor, terminal, and search, but Git-based features won't be available."
++                )}
+             <span className="mt-2 block">{checkedHostDescription}</span>
+           </DialogDescription>
+         </DialogHeader>
+@@ -198,9 +214,17 @@ const NonGitFolderDialog = React.memo(function NonGitFolderDialog() {
+           <Button variant="outline" onClick={() => handleOpenChange(false)}>
+             {t('auto.components.sidebar.NonGitFolderDialog.05b33a17a9', 'Cancel')}
+           </Button>
+-          <Button onClick={handleConfirm}>
++          <Button
++            variant={canInitializeGit ? 'outline' : 'default'}
++            onClick={() => handleConfirm(false)}
++          >
+             {t('auto.components.sidebar.NonGitFolderDialog.e52454b7f6', 'Open as Folder')}
+           </Button>
++          {canInitializeGit && (
++            <Button onClick={() => handleConfirm(true)}>
++              {t('auto.components.sidebar.NonGitFolderDialog.initializeGit', 'Initialize Git')}
++            </Button>
++          )}
+         </DialogFooter>
+       </DialogContent>
+     </Dialog>
+diff --git a/src/renderer/src/components/sidebar/project-admission/dialog/useAddRepoServerPathFlow.ts b/src/renderer/src/components/sidebar/project-admission/dialog/useAddRepoServerPathFlow.ts
+index bf942f8..737ba0f 100644
+--- a/src/renderer/src/components/sidebar/project-admission/dialog/useAddRepoServerPathFlow.ts
++++ b/src/renderer/src/components/sidebar/project-admission/dialog/useAddRepoServerPathFlow.ts
+@@ -197,7 +197,7 @@ export function useAddRepoServerPathFlow({
+           const repo =
+             kind === 'folder'
+               ? await addNonGitFolder(path, options)
+-              : await addRepoPath(path, kind, options)
++              : await addRepoPath(path, kind, { ...options, initializeGit: 'if-empty' })
+           if (gen !== serverAddGenRef.current) {
+             return
+           }
 diff --git a/src/renderer/src/components/sidebar/worktree-list/rows/SectionHeader.tsx b/src/renderer/src/components/sidebar/worktree-list/rows/SectionHeader.tsx
 index eeb1f0f..542c8dc 100644
 --- a/src/renderer/src/components/sidebar/worktree-list/rows/SectionHeader.tsx
@@ -8192,31 +9590,42 @@ index 3344795..917cfe0 100644
 +  return null
  }
 diff --git a/src/renderer/src/components/tab-bar/editor-tabs/editor-file-tab-mode-icon.ts b/src/renderer/src/components/tab-bar/editor-tabs/editor-file-tab-mode-icon.ts
-index 58dd32a..2dd9cb2 100644
+index 58dd32a..73599ca 100644
 --- a/src/renderer/src/components/tab-bar/editor-tabs/editor-file-tab-mode-icon.ts
 +++ b/src/renderer/src/components/tab-bar/editor-tabs/editor-file-tab-mode-icon.ts
-@@ -4,6 +4,7 @@ import {
+@@ -3,7 +3,9 @@ import {
+   GitCompareArrows,
    GitGraph,
    GitPullRequest,
++  House,
    ListChecks,
 +  Network,
    ShieldAlert,
    Smartphone,
    type LucideIcon
-@@ -28,5 +29,7 @@ export function getEditorFileTabModeIcon(
+@@ -28,5 +30,9 @@ export function getEditorFileTabModeIcon(
                ? Eye
                : file.language === 'simulator'
                  ? Smartphone
 -                : null
 +                : file.language === 'ontology-workbench'
 +                  ? Network
-+                  : null
++                  : file.language === 'ontology-home'
++                    ? House
++                    : null
  }
 diff --git a/src/renderer/src/components/tab-bar/model/TabBarItemRow.tsx b/src/renderer/src/components/tab-bar/model/TabBarItemRow.tsx
-index 9da7681..5ce4061 100644
+index 9da7681..560e1db 100644
 --- a/src/renderer/src/components/tab-bar/model/TabBarItemRow.tsx
 +++ b/src/renderer/src/components/tab-bar/model/TabBarItemRow.tsx
-@@ -109,7 +109,10 @@ function TabBarItemRow({
+@@ -1,5 +1,6 @@
+ import { memo } from 'react'
+ import { shallow } from '@/store/shallow'
++import { ONTOLOGY_HOME_ENTITY_PREFIX } from '../../dyontop/ontology-ui-bridge'
+ import type { GitFileStatus } from '../../../../../shared/git/status/git-status-types'
+ import type { OpenFile } from '../../../store/slices/editor/types/open-file'
+ import SortableTab from '../terminal-tabs/SortableTab'
+@@ -109,7 +110,10 @@ function TabBarItemRow({
      item.type === 'terminal' ? item.data.title : ''
    )
    const hasLiveLabel =
@@ -8228,7 +9637,7 @@ index 9da7681..5ce4061 100644
    const liveTabLabel = useLiveTabLabel(
      hasLiveLabel ? item.unifiedTabId : null,
      hasLiveLabel ? item.data.label : ''
-@@ -151,7 +154,9 @@ function TabBarItemRow({
+@@ -151,7 +155,9 @@ function TabBarItemRow({
            ? { ...item, data: { ...item.data, label: room.label } }
            : item.type === 'simulator' && liveTabLabel !== item.data.label
              ? { ...item, data: { ...item.data, label: liveTabLabel } }
@@ -8239,7 +9648,7 @@ index 9da7681..5ce4061 100644
    const ruledHome = useAppStoreKey('workspaceSessionReady') && pinRule !== null && isBotChat
    const ruledSideChat = useAppStore(
      (state) =>
-@@ -389,6 +394,24 @@ function TabBarItemRow({
+@@ -389,6 +395,26 @@ function TabBarItemRow({
      }
      return <EditorFileTab {...fileTabProps} file={simulatorFile} onMakePermanent={() => {}} />
    }
@@ -8254,7 +9663,9 @@ index 9da7681..5ce4061 100644
 +      filePath: workbenchLabel,
 +      relativePath: workbenchLabel,
 +      worktreeId,
-+      language: 'ontology-workbench',
++      language: effectiveItem.data.entityId.startsWith(ONTOLOGY_HOME_ENTITY_PREFIX)
++        ? 'ontology-home'
++        : 'ontology-workbench',
 +      isPreview: false,
 +      isDirty: false,
 +      mode: 'edit'
@@ -8485,6 +9896,27 @@ index 15ba126..a1c0d62 100644
    activeTabType?: WorkspaceVisibleTabType
    onActivateFile?: (fileId: string) => void
    onCloseFile?: (fileId: string) => void
+diff --git a/src/renderer/src/components/tab-group/TabGroupPanel.tsx b/src/renderer/src/components/tab-group/TabGroupPanel.tsx
+index cce9a98..2e30125 100644
+--- a/src/renderer/src/components/tab-group/TabGroupPanel.tsx
++++ b/src/renderer/src/components/tab-group/TabGroupPanel.tsx
+@@ -25,6 +25,7 @@ import { useBotForWorkspace } from '../bots/bot-workspace'
+ import { BotPausedBanner } from '../bots/BotPausedBanner'
+ import { useWindowBackdropActive } from '@/app-shell/appearance/window-backdrop'
+ import { SplitPaneLanding } from './landing/SplitPaneLanding'
++import { OntologyHomeEmptyPane } from '../dyontop/home/OntologyHomeSurfaces'
+ import {
+   AllTabsElsewhereNotice,
+   useAllTabsElsewhere
+@@ -320,6 +321,8 @@ export default function TabGroupPanel({
+             onClosePane={hasSplitGroups ? closeGroup : undefined}
+             header={allTabsElsewhere ? <AllTabsElsewhereNotice windows={allTabsElsewhere} /> : null}
+           />
++        ) : isVisible && groupIsEmpty && !hasSplitGroups ? (
++          <OntologyHomeEmptyPane worktreeId={worktreeId} groupId={groupId} />
+         ) : null}
+       </div>
+     </div>
 diff --git a/src/renderer/src/components/tab-group/drag/tab-drag-data.ts b/src/renderer/src/components/tab-group/drag/tab-drag-data.ts
 index 86558db..012b4cb 100644
 --- a/src/renderer/src/components/tab-group/drag/tab-drag-data.ts
@@ -8506,10 +9938,26 @@ index 86558db..012b4cb 100644
    iconPath?: string
    color?: string | null
 diff --git a/src/renderer/src/components/tab-group/panel/TabGroupHeaderStrip.tsx b/src/renderer/src/components/tab-group/panel/TabGroupHeaderStrip.tsx
-index 995f5d8..59326ab 100644
+index 995f5d8..7860760 100644
 --- a/src/renderer/src/components/tab-group/panel/TabGroupHeaderStrip.tsx
 +++ b/src/renderer/src/components/tab-group/panel/TabGroupHeaderStrip.tsx
-@@ -177,6 +177,9 @@ export function TabGroupHeaderStrip({
+@@ -3,6 +3,7 @@ import { useAppStoreKey } from '@/store/use-app-store-keys'
+ import { CollapsedSidebarHeaderSpacer } from '@/app-shell/chrome/CollapsedSidebarHeaderSpacer'
+ import TabBar from '../../tab-bar/TabBar'
+ import { TabGroupStripActions } from './TabGroupStripActions'
++import { OntologyHomeStripButton } from '../../dyontop/home/OntologyHomeSurfaces'
+ import { TabWindowStripChips } from './TabWindowStripChips'
+ import { useTabGroupWorkspaceModel } from '../workspace-model/useTabGroupWorkspaceModel'
+ import { closeTerminalTab } from '../../terminal/tab-lifecycle/terminal-tab-actions'
+@@ -108,6 +109,7 @@ export function TabGroupHeaderStrip({
+         className="flex min-w-0 flex-1 items-stretch overflow-hidden pr-1"
+         data-terminal-focus-release-surface="true"
+       >
++        <OntologyHomeStripButton worktreeId={worktreeId} groupId={groupId} />
+         {/* Why: the tab-strip container excludes reserved spacers, so width rules see only shared room. */}
+         <div className="@container/tab-strip group/tab-strip-row flex h-pill min-w-0 flex-1 items-stretch self-center overflow-hidden">
+           <div className="min-w-0 flex-1 h-full overflow-hidden">
+@@ -177,6 +179,9 @@ export function TabGroupHeaderStrip({
                }
                activeBrowserTabId={activeTab?.contentType === 'browser' ? activeTab.entityId : null}
                activeSimulatorTabId={activeTab?.contentType === 'simulator' ? activeTab.id : null}
@@ -8689,11 +10137,63 @@ index 4128858..11b177a 100644
  }
  
  // The provider, onboarding switcher and backend can ask for one locale at once; share the fetch.
+diff --git a/src/renderer/src/i18n/locales/de.json b/src/renderer/src/i18n/locales/de.json
+index ca49d08..dc22edf 100644
+--- a/src/renderer/src/i18n/locales/de.json
++++ b/src/renderer/src/i18n/locales/de.json
+@@ -9090,6 +9090,9 @@
+           "moreLocations_other": "+ {{count}} weitere Speicherorte"
+         },
+         "NonGitFolderDialog": {
++          "notGitTitle": "Dieser Ordner hat noch kein Git-Repository",
++          "initializeHelp": "Initialisiere Git hier, um Branches und Worktrees zu nutzen. Deine Dateien werden weder geändert noch committet. Oder öffne ihn als einfachen Ordner ohne Git-Funktionen.",
++          "initializeGit": "Git initialisieren",
+           "e52454b7f6": "Als Ordner öffnen",
+           "05b33a17a9": "Abbrechen",
+           "8fba4b8cbb": "Dieser Ordner ist kein Git-Repository. Editor, Terminal und Suche sind verfügbar, Git-basierte Funktionen jedoch nicht.",
+@@ -9181,6 +9184,13 @@
+           "9e060f5815": "Ordner auswählen",
+           "f8b1deb1a4": "Abbrechen",
+           "51001182e3": "Leeres Verzeichnis",
++          "newFolder": "Neuer Ordner",
++          "newFolderName": "Name des neuen Ordners",
++          "newFolderCreate": "Erstellen",
++          "newFolderExists": "Hier existiert bereits ein Eintrag mit diesem Namen.",
++          "newFolderDenied": "Du hast keine Berechtigung, hier einen Ordner zu erstellen.",
++          "newFolderParentMissing": "Dieser Ort existiert nicht mehr.",
++          "newFolderInvalid": "Gib einen Namen ohne Schrägstriche ein.",
+           "971d85cc84": "Wird als Projekt auf diesem Host geöffnet · {{value0}}",
+           "00c4235c10": "Keine Treffer für „{{value0}}“",
+           "largeInputNoMatches": "Keine Treffer für diese lange Eingabe",
 diff --git a/src/renderer/src/i18n/locales/en.json b/src/renderer/src/i18n/locales/en.json
-index 0dcf6a7..e1f22c8 100644
+index 0dcf6a7..82a9af2 100644
 --- a/src/renderer/src/i18n/locales/en.json
 +++ b/src/renderer/src/i18n/locales/en.json
-@@ -17817,6 +17817,7 @@
+@@ -9109,6 +9109,9 @@
+           "moreLocations_other": "+ {{count}} more locations"
+         },
+         "NonGitFolderDialog": {
++          "notGitTitle": "This folder has no Git repository yet",
++          "initializeHelp": "Initialize Git here to use branches and worktrees. Your files are not changed or committed. Or open it as a plain folder without Git features.",
++          "initializeGit": "Initialize Git",
+           "e52454b7f6": "Open as Folder",
+           "05b33a17a9": "Cancel",
+           "8fba4b8cbb": "This folder isn't a Git repository. You'll have the editor, terminal, and search, but Git-based features won't be available.",
+@@ -9200,6 +9203,13 @@
+           "9e060f5815": "Select folder",
+           "f8b1deb1a4": "Cancel",
+           "51001182e3": "Empty directory",
++          "newFolder": "New folder",
++          "newFolderName": "New folder name",
++          "newFolderCreate": "Create",
++          "newFolderExists": "Something with this name already exists here.",
++          "newFolderDenied": "You do not have permission to create a folder here.",
++          "newFolderParentMissing": "This location no longer exists.",
++          "newFolderInvalid": "Enter a name without slashes.",
+           "971d85cc84": "Opens as a project on this host · {{value0}}",
+           "00c4235c10": "No matches for '{{value0}}'",
+           "largeInputNoMatches": "No matches for this long input",
+@@ -17817,6 +17827,7 @@
              "parentPrChecks": "PR Checks",
              "creatingWorkspace": "Available when the workspace is ready",
              "explorer": "Explorer",
@@ -8701,11 +10201,259 @@ index 0dcf6a7..e1f22c8 100644
              "sourceControl": "Source Control",
              "checks": "Checks",
              "ports": "Ports",
+diff --git a/src/renderer/src/i18n/locales/es.json b/src/renderer/src/i18n/locales/es.json
+index 2ef7631..1473814 100644
+--- a/src/renderer/src/i18n/locales/es.json
++++ b/src/renderer/src/i18n/locales/es.json
+@@ -8174,6 +8174,9 @@
+           "moreLocations_many": "+ {{count}} ubicaciones más"
+         },
+         "NonGitFolderDialog": {
++          "notGitTitle": "Esta carpeta aún no tiene un repositorio Git",
++          "initializeHelp": "Inicializa Git aquí para usar ramas y worktrees. Tus archivos no se modifican ni se confirman. También puedes abrirla como carpeta normal sin funciones de Git.",
++          "initializeGit": "Inicializar Git",
+           "e52454b7f6": "Abrir como carpeta",
+           "05b33a17a9": "Cancelar",
+           "8fba4b8cbb": "Esta carpeta no es un repositorio Git. Tendrás editor, terminal y búsqueda, pero las funciones basadas en Git no estarán disponibles.",
+@@ -8267,6 +8270,13 @@
+           "9e060f5815": "Seleccionar carpeta",
+           "f8b1deb1a4": "Cancelar",
+           "51001182e3": "Directorio vacío",
++          "newFolder": "Nueva carpeta",
++          "newFolderName": "Nombre de la nueva carpeta",
++          "newFolderCreate": "Crear",
++          "newFolderExists": "Ya existe un elemento con este nombre aquí.",
++          "newFolderDenied": "No tienes permiso para crear una carpeta aquí.",
++          "newFolderParentMissing": "Esta ubicación ya no existe.",
++          "newFolderInvalid": "Introduce un nombre sin barras.",
+           "971d85cc84": "Se abre como proyecto en este host · {{value0}}",
+           "00c4235c10": "No hay coincidencias para '{{value0}}'",
+           "largeInputNoMatches": "No hay coincidencias para esta entrada larga",
+diff --git a/src/renderer/src/i18n/locales/fr.json b/src/renderer/src/i18n/locales/fr.json
+index acdf067..db27e12 100644
+--- a/src/renderer/src/i18n/locales/fr.json
++++ b/src/renderer/src/i18n/locales/fr.json
+@@ -8845,6 +8845,9 @@
+           "moreLocations_many": "+ {{count}} autres emplacements"
+         },
+         "NonGitFolderDialog": {
++          "notGitTitle": "Ce dossier n’a pas encore de dépôt Git",
++          "initializeHelp": "Initialisez Git ici pour utiliser les branches et les worktrees. Vos fichiers ne sont ni modifiés ni commités. Vous pouvez aussi l’ouvrir comme simple dossier, sans fonctions Git.",
++          "initializeGit": "Initialiser Git",
+           "e52454b7f6": "Ouvrir comme dossier",
+           "05b33a17a9": "Annuler",
+           "8fba4b8cbb": "Ce dossier n'est pas un dépôt Git. Vous aurez l'éditeur, le terminal et la recherche, mais les fonctionnalités basées sur Git ne seront pas disponibles.",
+@@ -8938,6 +8941,13 @@
+           "9e060f5815": "Sélectionner un dossier",
+           "f8b1deb1a4": "Annuler",
+           "51001182e3": "Répertoire vide",
++          "newFolder": "Nouveau dossier",
++          "newFolderName": "Nom du nouveau dossier",
++          "newFolderCreate": "Créer",
++          "newFolderExists": "Un élément portant ce nom existe déjà ici.",
++          "newFolderDenied": "Vous n’avez pas l’autorisation de créer un dossier ici.",
++          "newFolderParentMissing": "Cet emplacement n’existe plus.",
++          "newFolderInvalid": "Saisissez un nom sans barre oblique.",
+           "971d85cc84": "S'ouvre comme projet sur cet hôte · {{value0}}",
+           "00c4235c10": "Aucun résultat pour « {{value0}} »",
+           "largeInputNoMatches": "Aucun résultat pour cette saisie longue",
+diff --git a/src/renderer/src/i18n/locales/ja.json b/src/renderer/src/i18n/locales/ja.json
+index 06e0ce9..83650fc 100644
+--- a/src/renderer/src/i18n/locales/ja.json
++++ b/src/renderer/src/i18n/locales/ja.json
+@@ -7963,6 +7963,9 @@
+           "moreLocations_one": "+ 他 {{count}} か所"
+         },
+         "NonGitFolderDialog": {
++          "notGitTitle": "このフォルダーにはまだ Git リポジトリがありません",
++          "initializeHelp": "ここで Git を初期化すると、ブランチとワークツリーを使えます。既存のファイルは変更もコミットもされません。Git 機能なしの通常のフォルダーとして開くこともできます。",
++          "initializeGit": "Git を初期化",
+           "e52454b7f6": "フォルダーとして開く",
+           "05b33a17a9": "キャンセル",
+           "8fba4b8cbb": "このフォルダーは Git リポジトリではありません。エディター、ターミナル、検索は利用できますが、Git ベースの機能は利用できません。",
+@@ -8054,6 +8057,13 @@
+           "9e060f5815": "フォルダーを選択",
+           "f8b1deb1a4": "キャンセル",
+           "51001182e3": "空のディレクトリ",
++          "newFolder": "新しいフォルダー",
++          "newFolderName": "新しいフォルダー名",
++          "newFolderCreate": "作成",
++          "newFolderExists": "同じ名前の項目がすでに存在します。",
++          "newFolderDenied": "ここにフォルダーを作成する権限がありません。",
++          "newFolderParentMissing": "この場所は存在しなくなりました。",
++          "newFolderInvalid": "スラッシュを含まない名前を入力してください。",
+           "971d85cc84": "このホスト上のプロジェクトとして開きます · {{value0}}",
+           "00c4235c10": "「{{value0}}」に一致するものはありません",
+           "largeInputNoMatches": "この長い入力に一致するものはありません",
+diff --git a/src/renderer/src/i18n/locales/ko.json b/src/renderer/src/i18n/locales/ko.json
+index 51bcf5c..bd94d82 100644
+--- a/src/renderer/src/i18n/locales/ko.json
++++ b/src/renderer/src/i18n/locales/ko.json
+@@ -7963,6 +7963,9 @@
+           "moreLocations_other": "+ 위치 {{count}}개 더"
+         },
+         "NonGitFolderDialog": {
++          "notGitTitle": "이 폴더에는 아직 Git 저장소가 없습니다",
++          "initializeHelp": "여기서 Git을 초기화하면 브랜치와 워크트리를 사용할 수 있습니다. 기존 파일은 변경되거나 커밋되지 않습니다. Git 기능 없이 일반 폴더로 열 수도 있습니다.",
++          "initializeGit": "Git 초기화",
+           "e52454b7f6": "폴더로 열기",
+           "05b33a17a9": "취소",
+           "8fba4b8cbb": "이 폴더는 Git 저장소가 아닙니다. 편집기, 터미널, 검색 기능은 제공되지만 Git 기반 기능은 사용할 수 없습니다.",
+@@ -8054,6 +8057,13 @@
+           "9e060f5815": "폴더 선택",
+           "f8b1deb1a4": "취소",
+           "51001182e3": "빈 디렉터리",
++          "newFolder": "새 폴더",
++          "newFolderName": "새 폴더 이름",
++          "newFolderCreate": "만들기",
++          "newFolderExists": "같은 이름의 항목이 이미 있습니다.",
++          "newFolderDenied": "여기에 폴더를 만들 권한이 없습니다.",
++          "newFolderParentMissing": "이 위치가 더 이상 존재하지 않습니다.",
++          "newFolderInvalid": "슬래시가 없는 이름을 입력하세요.",
+           "971d85cc84": "이 호스트에서 프로젝트로 열립니다 · {{value0}}",
+           "00c4235c10": "'{{value0}}'과(와) 일치하는 항목이 없습니다.",
+           "largeInputNoMatches": "이 긴 입력과 일치하는 항목 없음",
+diff --git a/src/renderer/src/i18n/locales/pt.json b/src/renderer/src/i18n/locales/pt.json
+index 1b60a88..706ac6c 100644
+--- a/src/renderer/src/i18n/locales/pt.json
++++ b/src/renderer/src/i18n/locales/pt.json
+@@ -16090,6 +16090,9 @@
+           "b589b77997": "Navegue até um diretório e clique em Selecionar para escolhê-lo."
+         },
+         "NonGitFolderDialog": {
++          "notGitTitle": "Esta pasta ainda não tem um repositório Git",
++          "initializeHelp": "Inicialize o Git aqui para usar branches e worktrees. Seus arquivos não são alterados nem commitados. Ou abra como pasta comum, sem recursos do Git.",
++          "initializeGit": "Inicializar Git",
+           "e52454b7f6": "Abrir como Pasta",
+           "05b33a17a9": "Cancelar",
+           "8fba4b8cbb": "Esta pasta não é um repositório Git. Você terá o editor, o terminal e a busca, mas os recursos baseados em Git não estarão disponíveis.",
+@@ -16104,6 +16107,13 @@
+           "9e060f5815": "Selecionar pasta",
+           "f8b1deb1a4": "Cancelar",
+           "51001182e3": "Diretório vazio",
++          "newFolder": "Nova pasta",
++          "newFolderName": "Nome da nova pasta",
++          "newFolderCreate": "Criar",
++          "newFolderExists": "Já existe um item com este nome aqui.",
++          "newFolderDenied": "Você não tem permissão para criar uma pasta aqui.",
++          "newFolderParentMissing": "Este local não existe mais.",
++          "newFolderInvalid": "Digite um nome sem barras.",
+           "971d85cc84": "Abre como um projeto neste host · {{value0}}",
+           "00c4235c10": "Nenhuma correspondência para '{{value0}}'",
+           "largeInputNoMatches": "Nenhuma correspondência para esta entrada longa",
+diff --git a/src/renderer/src/i18n/locales/ru.json b/src/renderer/src/i18n/locales/ru.json
+index 7042510..71f70b0 100644
+--- a/src/renderer/src/i18n/locales/ru.json
++++ b/src/renderer/src/i18n/locales/ru.json
+@@ -9547,6 +9547,9 @@
+           "moreLocations_many": "+ ещё {{count}} расположений"
+         },
+         "NonGitFolderDialog": {
++          "notGitTitle": "В этой папке ещё нет репозитория Git",
++          "initializeHelp": "Инициализируйте Git здесь, чтобы использовать ветки и рабочие деревья. Ваши файлы не изменятся и не попадут в коммит. Или откройте её как обычную папку без функций Git.",
++          "initializeGit": "Инициализировать Git",
+           "e52454b7f6": "Открыть как папку",
+           "05b33a17a9": "Отмена",
+           "8fba4b8cbb": "Эта папка не является репозиторием Git. Редактор, терминал и поиск будут доступны, а функции на основе Git — нет.",
+@@ -9642,6 +9645,13 @@
+           "9e060f5815": "Выбрать папку",
+           "f8b1deb1a4": "Отмена",
+           "51001182e3": "Пустой каталог",
++          "newFolder": "Новая папка",
++          "newFolderName": "Имя новой папки",
++          "newFolderCreate": "Создать",
++          "newFolderExists": "Здесь уже есть объект с таким именем.",
++          "newFolderDenied": "У вас нет прав на создание папки здесь.",
++          "newFolderParentMissing": "Это расположение больше не существует.",
++          "newFolderInvalid": "Введите имя без косых черт.",
+           "971d85cc84": "Открывается как проект на этом компьютере · {{value0}}",
+           "00c4235c10": "Нет совпадений для «{{value0}}»",
+           "largeInputNoMatches": "Нет совпадений для этого длинного запроса",
+diff --git a/src/renderer/src/i18n/locales/tr.json b/src/renderer/src/i18n/locales/tr.json
+index efbf000..28ca9bc 100644
+--- a/src/renderer/src/i18n/locales/tr.json
++++ b/src/renderer/src/i18n/locales/tr.json
+@@ -9093,6 +9093,9 @@
+           "moreLocations_one": "+ {{count}} konum daha"
+         },
+         "NonGitFolderDialog": {
++          "notGitTitle": "Bu klasörde henüz bir Git deposu yok",
++          "initializeHelp": "Dalları ve çalışma ağaçlarını kullanmak için Git’i burada başlatın. Dosyalarınız değiştirilmez veya commit edilmez. Dilerseniz Git özellikleri olmadan düz klasör olarak açın.",
++          "initializeGit": "Git’i başlat",
+           "e52454b7f6": "Klasör Olarak Aç",
+           "05b33a17a9": "İptal",
+           "8fba4b8cbb": "Bu klasör bir Git reposu değil. Düzenleyici, terminal ve arama kullanılabilir olacak, ancak Git tabanlı özellikler kullanılamayacak.",
+@@ -9184,6 +9187,13 @@
+           "9e060f5815": "Klasör seç",
+           "f8b1deb1a4": "İptal",
+           "51001182e3": "Boş dizin",
++          "newFolder": "Yeni klasör",
++          "newFolderName": "Yeni klasör adı",
++          "newFolderCreate": "Oluştur",
++          "newFolderExists": "Burada bu adda bir öğe zaten var.",
++          "newFolderDenied": "Burada klasör oluşturma izniniz yok.",
++          "newFolderParentMissing": "Bu konum artık mevcut değil.",
++          "newFolderInvalid": "Eğik çizgi içermeyen bir ad girin.",
+           "971d85cc84": "Bu host'ta proje olarak açılır · {{value0}}",
+           "00c4235c10": "'{{value0}}' için eşleşme yok",
+           "largeInputNoMatches": "Bu uzun girdi için eşleşme yok",
+diff --git a/src/renderer/src/i18n/locales/zh-Hant.json b/src/renderer/src/i18n/locales/zh-Hant.json
+index 2448d0a..823115c 100644
+--- a/src/renderer/src/i18n/locales/zh-Hant.json
++++ b/src/renderer/src/i18n/locales/zh-Hant.json
+@@ -9082,6 +9082,9 @@
+           "moreLocations_one": "另有 {{count}} 個位置"
+         },
+         "NonGitFolderDialog": {
++          "notGitTitle": "此資料夾還不是 Git 儲存庫",
++          "initializeHelp": "在這裡初始化 Git 後，就能使用分支和工作樹，現有檔案不會被更動或提交。也可以只作為一般資料夾開啟，但沒有 Git 功能。",
++          "initializeGit": "初始化 Git",
+           "e52454b7f6": "作為資料夾開啟",
+           "05b33a17a9": "取消",
+           "8fba4b8cbb": "此資料夾不是 Git 存放庫。你將擁有編輯器、終端機和搜尋，但基於 Git 的功能將不可用。",
+@@ -9173,6 +9176,13 @@
+           "9e060f5815": "選擇資料夾",
+           "f8b1deb1a4": "取消",
+           "51001182e3": "空目錄",
++          "newFolder": "新增資料夾",
++          "newFolderName": "新資料夾名稱",
++          "newFolderCreate": "建立",
++          "newFolderExists": "此處已有同名的檔案或資料夾。",
++          "newFolderDenied": "你沒有在此處建立資料夾的權限。",
++          "newFolderParentMissing": "此位置已不存在。",
++          "newFolderInvalid": "請輸入不含斜線的名稱。",
+           "971d85cc84": "在此主機上作為專案開啟 · {{value0}}",
+           "00c4235c10": "沒有符合「{{value0}}」的結果",
+           "largeInputNoMatches": "沒有符合此長輸入的結果",
 diff --git a/src/renderer/src/i18n/locales/zh.json b/src/renderer/src/i18n/locales/zh.json
-index 844fb3d..3307ba7 100644
+index 844fb3d..15a07da 100644
 --- a/src/renderer/src/i18n/locales/zh.json
 +++ b/src/renderer/src/i18n/locales/zh.json
-@@ -16702,6 +16702,7 @@
+@@ -7963,6 +7963,9 @@
+           "moreLocations_one": "+ 另外 {{count}} 个位置"
+         },
+         "NonGitFolderDialog": {
++          "notGitTitle": "此文件夹还不是 Git 仓库",
++          "initializeHelp": "在这里初始化 Git 后，就能使用分支和工作树，已有文件不会被改动或提交。也可以只作为普通文件夹打开，但没有 Git 功能。",
++          "initializeGit": "初始化 Git",
+           "e52454b7f6": "作为文件夹打开",
+           "05b33a17a9": "取消",
+           "8fba4b8cbb": "此文件夹不是 Git 存储库，你将拥有编辑器、终端和搜索，但基于 Git 的功能将不可用",
+@@ -8054,6 +8057,13 @@
+           "9e060f5815": "选择文件夹",
+           "f8b1deb1a4": "取消",
+           "51001182e3": "空目录",
++          "newFolder": "新建文件夹",
++          "newFolderName": "新文件夹名称",
++          "newFolderCreate": "创建",
++          "newFolderExists": "此处已有同名的文件或文件夹。",
++          "newFolderDenied": "你没有在此处创建文件夹的权限。",
++          "newFolderParentMissing": "此位置已不存在。",
++          "newFolderInvalid": "请输入不含斜杠的名称。",
+           "971d85cc84": "作为远程项目打开 · {{value0}}",
+           "00c4235c10": "没有匹配“{{value0}}”",
+           "largeInputNoMatches": "没有匹配此长输入的结果",
+@@ -16702,6 +16712,7 @@
              "parentPrChecks": "PR 检查",
              "creatingWorkspace": "工作区就绪后可用",
              "explorer": "资源管理器",
@@ -9003,6 +10751,34 @@ index 60b6607..cf4a2e5 100644
      nameExtensionlessImages?: boolean
      /** A person dropped these: the first call may wake a host stopped idle. A drop is no user
       *  activation in Chromium, so the recent-gesture default would read it as automatic. */
+diff --git a/src/renderer/src/runtime/files/reads/runtime-server-directory-browser.ts b/src/renderer/src/runtime/files/reads/runtime-server-directory-browser.ts
+index f47fa49..f4907dd 100644
+--- a/src/renderer/src/runtime/files/reads/runtime-server-directory-browser.ts
++++ b/src/renderer/src/runtime/files/reads/runtime-server-directory-browser.ts
+@@ -1,5 +1,6 @@
+ import type { DirEntry } from '../../../../../shared/file-listing/directory-entry'
+ import type { FilesystemPathFlavor } from '../../../../../shared/file-access/filesystem-path-flavor'
++import type { ServerDirectoryCreateResult } from '../../../../../shared/file-listing/server-directory-create'
+ import { sortDirEntries } from '../../../../../shared/file-listing/file-name-sort'
+ import { callRuntimeRpc } from '../../rpc/calls/runtime-rpc-call'
+ 
+@@ -23,3 +24,16 @@ export async function browseRuntimeServerDirectory(
+   )
+   return { ...listing, entries: sortDirEntries(listing.entries) }
+ }
++
++export async function createRuntimeServerDirectory(
++  environmentId: string,
++  parentPath: string,
++  name: string
++): Promise<ServerDirectoryCreateResult> {
++  return callRuntimeRpc<ServerDirectoryCreateResult>(
++    { kind: 'environment', environmentId },
++    'files.createServerDir',
++    { parentPath, name },
++    { timeoutMs: 15_000, wake: true }
++  )
++}
 diff --git a/src/renderer/src/runtime/web-session-tabs-sync/navigation/web-session-focus-intent.ts b/src/renderer/src/runtime/web-session-tabs-sync/navigation/web-session-focus-intent.ts
 index 73e4389..f42d6bc 100644
 --- a/src/renderer/src/runtime/web-session-tabs-sync/navigation/web-session-focus-intent.ts
@@ -9182,6 +10958,129 @@ index bf2559a..04a3e5a 100644
        )
      case 'windows_build_unsupported':
        return t(
+diff --git a/src/renderer/src/store/repos/add-repo-path-options.ts b/src/renderer/src/store/repos/add-repo-path-options.ts
+index 32c9cd7..10bd926 100644
+--- a/src/renderer/src/store/repos/add-repo-path-options.ts
++++ b/src/renderer/src/store/repos/add-repo-path-options.ts
+@@ -1,5 +1,7 @@
+ import type { WslHostWindowsDriveRefusal } from '../../../../shared/remote-runtime/wsl-hosts/wsl-host-windows-drive-refusal'
+ 
++import type { InitializeGitMode } from '../../../../shared/repository/creation/initialize-git-mode'
++
+ export type AddRepoPathOptions = {
+   runtimeEnvironmentId?: string | null
+   /** Overrides the host's basename naming for the new project. */
+@@ -8,4 +10,6 @@ export type AddRepoPathOptions = {
+   onWindowsDriveRefusal?: (refusal: WslHostWindowsDriveRefusal) => void
+   /** The user chose an agents-only folder on a WSL host's Windows drive; only a folder add sends it. */
+   allowWindowsDrive?: boolean
++  /** The user asked for a Git project, so a folder without a repository may get one. */
++  initializeGit?: InitializeGitMode
+ }
+diff --git a/src/renderer/src/store/repos/repo-add-actions.ts b/src/renderer/src/store/repos/repo-add-actions.ts
+index 49c23b3..61a26f8 100644
+--- a/src/renderer/src/store/repos/repo-add-actions.ts
++++ b/src/renderer/src/store/repos/repo-add-actions.ts
+@@ -47,13 +47,16 @@ export function createRepoAddActions(
+             ? runtimeTargetForOwnerEnvironment(options.runtimeEnvironmentId ?? null)
+             : defaultCreationHost(get().settings)
+         const displayName = options?.displayName?.trim() || undefined
++        const initializeGit = kind === 'git' ? options?.initializeGit : undefined
+         let repo: Repo
+         try {
+           if (target.kind === 'local') {
+             const result = await window.api.repos.add({
+               path,
+               kind,
+-              ...(displayName ? { displayName } : {})
++              ...(displayName ? { displayName } : {}),
++              ...(initializeGit ? { initializeGit } : {}),
++              scaffold: true
+             })
+             if ('error' in result) {
+               throw new Error(result.error)
+@@ -73,7 +76,10 @@ export function createRepoAddActions(
+                     ...(displayName ? { displayName } : {}),
+                     ...(kind === 'folder' && options?.allowWindowsDrive
+                       ? { allowWindowsDrive: true }
+-                      : {})
++                      : {}),
++                    ...(initializeGit ? { initializeGit } : {}),
++                    // An empty folder starts as a new ontology project; one with files is left as it is.
++                    scaffold: true
+                   },
+                   // Adding a repo is the user's act: it may wake an idle-stopped WSL host (#46567).
+                   { timeoutMs: 15_000, wake: true }
+@@ -242,11 +248,14 @@ export function createRepoAddActions(
+     addNonGitFolder: async (path, options) => {
+       try {
+         const hadProjectBeforeAdd = get().repos.length > 0
+-        const repo = await get().addRepoPath(path, 'folder', options)
++        const kind = options?.initializeGit ? 'git' : 'folder'
++        const repo = await get().addRepoPath(path, kind, options)
+         if (!repo) {
+           return null
+         }
+-        const onboardingBeforeAdd = await markOnboardingProjectAdded('addedFolder')
++        const onboardingBeforeAdd = await markOnboardingProjectAdded(
++          kind === 'git' ? 'addedRepo' : 'addedFolder'
++        )
+         // Why: focus the new folder so the add is visible; lazy-import worktree-activation to avoid a circular module load (it imports the store root).
+         const executionHostId =
+           options?.runtimeEnvironmentId === undefined
+diff --git a/src/renderer/src/store/repos/repo-add-windows-drive.test.ts b/src/renderer/src/store/repos/repo-add-windows-drive.test.ts
+index baaaa0a..7e261c7 100644
+--- a/src/renderer/src/store/repos/repo-add-windows-drive.test.ts
++++ b/src/renderer/src/store/repos/repo-add-windows-drive.test.ts
+@@ -28,7 +28,7 @@ describe('addRepoPath on a WSL host', () => {
+     expect(rpc.calls).toEqual([
+       {
+         method: 'repo.add',
+-        params: { path: '/mnt/c/src/app', kind: 'folder', allowWindowsDrive: true }
++        params: { path: '/mnt/c/src/app', kind: 'folder', allowWindowsDrive: true, scaffold: true }
+       }
+     ])
+   })
+@@ -40,7 +40,7 @@ describe('addRepoPath on a WSL host', () => {
+     })
+     expect(rpc.calls[0]).toEqual({
+       method: 'repo.add',
+-      params: { path: '/mnt/c/src/app', kind: 'git' }
++      params: { path: '/mnt/c/src/app', kind: 'git', scaffold: true }
+     })
+   })
+ })
+diff --git a/src/renderer/src/store/repos/repo-add-wsl-host-picker.test.ts b/src/renderer/src/store/repos/repo-add-wsl-host-picker.test.ts
+index 571def4..1cc3857 100644
+--- a/src/renderer/src/store/repos/repo-add-wsl-host-picker.test.ts
++++ b/src/renderer/src/store/repos/repo-add-wsl-host-picker.test.ts
+@@ -130,7 +130,7 @@ describe('one-click addRepo and WSL hosts', () => {
+       {
+         target: { kind: 'environment', environmentId: WSL_ENV },
+         method: 'repo.add',
+-        params: { path: '/home/me/app', kind: 'git' }
++        params: { path: '/home/me/app', kind: 'git', scaffold: true }
+       }
+     ])
+   })
+@@ -291,7 +291,7 @@ describe('one-click addRepo and WSL hosts', () => {
+       {
+         target: { kind: 'environment', environmentId: WSL_ENV },
+         method: 'repo.add',
+-        params: { path: '/home/me/app', kind: 'git' }
++        params: { path: '/home/me/app', kind: 'git', scaffold: true }
+       }
+     ])
+   })
+@@ -332,7 +332,7 @@ describe('one-click addRepo and WSL hosts', () => {
+ 
+     await useAppStore.getState().addRepo()
+ 
+-    expect(addLocal).toHaveBeenCalledWith({ path: 'C:\\src\\app', kind: 'git' })
++    expect(addLocal).toHaveBeenCalledWith({ path: 'C:\\src\\app', kind: 'git', scaffold: true })
+     expect(addRequests()).toEqual([])
+     expect(toastError).not.toHaveBeenCalledWith(
+       'Add Windows drive folders on this computer',
 diff --git a/src/renderer/src/store/slices/right-sidebar/right-sidebar-route.ts b/src/renderer/src/store/slices/right-sidebar/right-sidebar-route.ts
 index ff92d29..2a8b0da 100644
 --- a/src/renderer/src/store/slices/right-sidebar/right-sidebar-route.ts
@@ -9249,10 +11148,20 @@ index a4b76d4..88cade3 100644
        count += 1
      } else {
 diff --git a/src/renderer/src/web/main.tsx b/src/renderer/src/web/main.tsx
-index 0c908fa..99f0358 100644
+index 0c908fa..384d936 100644
 --- a/src/renderer/src/web/main.tsx
 +++ b/src/renderer/src/web/main.tsx
-@@ -53,7 +53,7 @@ function WebRoot(): React.JSX.Element {
+@@ -43,7 +43,8 @@ function WebRoot(): React.JSX.Element {
+     if (
+       decision.kind === 'auto-save-runtime-offer' ||
+       decision.kind === 'confirm-replace-saved-server' ||
+-      (decision.kind === 'show-connect' && decision.initialPairingInput !== null)
++      (decision.kind === 'show-connect' && decision.initialPairingInput !== null) ||
++      (decision.kind === 'use-stored-environment' && initialPairingInput !== null)
+     ) {
+       clearPairingInputFromAddressBar()
+     }
+@@ -53,7 +54,7 @@ function WebRoot(): React.JSX.Element {
      if (startupDecision.kind === 'auto-save-runtime-offer') {
        saveStoredWebRuntimeEnvironment(
          createStoredWebRuntimeEnvironment({
@@ -9261,7 +11170,7 @@ index 0c908fa..99f0358 100644
            offer: startupDecision.offer,
            previousEnvironment: readStoredWebRuntimeEnvironment()
          })
-@@ -95,7 +95,7 @@ function WebRootBoundary(): React.JSX.Element {
+@@ -95,7 +96,7 @@ function WebRootBoundary(): React.JSX.Element {
      <RecoverableRenderErrorBoundary
        boundaryId="web.root"
        surface="web-root"
@@ -9343,14 +11252,71 @@ index ca47704..cd0f966 100644
              autoComplete="off"
              spellCheck={false}
            />
+diff --git a/src/renderer/src/web/pairing/web-pairing.test.ts b/src/renderer/src/web/pairing/web-pairing.test.ts
+index ba9315b..c63c6b6 100644
+--- a/src/renderer/src/web/pairing/web-pairing.test.ts
++++ b/src/renderer/src/web/pairing/web-pairing.test.ts
+@@ -41,6 +41,23 @@ describe('web pairing input', () => {
+     expect(parseWebPairingInput(`orca://pair-extra?code=${encodeOffer()}`)).toBeNull()
+   })
+ 
++  it('keeps the saved access when a link this browser already used is opened again', () => {
++    const storedEnvironment = {
++      endpoints: [{ endpoint: offer.endpoint, publicKeyB64: offer.publicKeyB64 }],
++      usedOfferDeviceIds: ['older-link', 'used-link']
++    }
++    const decide = (pairedDeviceId: string, saved: typeof storedEnvironment | null) =>
++      decideWebPairingStartup({
++        initialPairingInput: encodeOffer({ scope: 'runtime', pairedDeviceId }),
++        storedEnvironment: saved
++      }).kind
++
++    expect(decide('used-link', storedEnvironment)).toBe('use-stored-environment')
++    expect(decide('older-link', storedEnvironment)).toBe('use-stored-environment')
++    expect(decide('fresh-link', storedEnvironment)).toBe('auto-save-runtime-offer')
++    expect(decide('used-link', null)).toBe('auto-save-runtime-offer')
++  })
++
+   it('auto-saves a runtime link only when it targets the saved server', () => {
+     const storedEnvironment = {
+       id: 'web-1',
 diff --git a/src/renderer/src/web/pairing/web-pairing.ts b/src/renderer/src/web/pairing/web-pairing.ts
-index 622c02b..7f57452 100644
+index 622c02b..e148fc4 100644
 --- a/src/renderer/src/web/pairing/web-pairing.ts
 +++ b/src/renderer/src/web/pairing/web-pairing.ts
-@@ -203,12 +203,52 @@ function base64UrlToBytes(value: string): Uint8Array {
+@@ -8,7 +8,10 @@ import type { DeviceScope } from '../../../../shared/remote-runtime/session-grap
+ import { classifyRuntimeHostRePair } from '../../../../shared/remote-runtime/host-status/runtime-host-pairing-identity'
+ import type { StoredWebRuntimeEnvironment } from './web-runtime-environment'
+ 
+-type SavedServerIdentity = Pick<StoredWebRuntimeEnvironment, 'hostDescriptor'> & {
++type SavedServerIdentity = Pick<
++  StoredWebRuntimeEnvironment,
++  'hostDescriptor' | 'usedOfferDeviceIds'
++> & {
+   endpoints: readonly Pick<
+     StoredWebRuntimeEnvironment['endpoints'][number],
+     'endpoint' | 'publicKeyB64'
+@@ -99,6 +102,13 @@ export function decideWebPairingStartup(args: {
+   ) {
+     return { kind: 'confirm-replace-saved-server', initialPairingInput }
+   }
++  // Why: a link is single-use, so reopening one this browser already used must not replace its live access.
++  if (
++    offer?.pairedDeviceId &&
++    storedEnvironment?.usedOfferDeviceIds?.includes(offer.pairedDeviceId)
++  ) {
++    return { kind: 'use-stored-environment' }
++  }
+   if (offer?.scope === 'runtime') {
+     return { kind: 'auto-save-runtime-offer', offer }
+   }
+@@ -203,12 +213,52 @@ function base64UrlToBytes(value: string): Uint8Array {
    return bytes
  }
  
+-function normalizeWebSocketEndpoint(endpoint: string): string {
+-  if (endpoint.startsWith('http://')) {
+-    return `ws://${endpoint.slice('http://'.length)}`
 +const REWRITABLE_LOCAL_HOSTS = new Set([
 +  '0.0.0.0',
 +  '::',
@@ -9383,7 +11349,9 @@ index 622c02b..7f57452 100644
 +  }
 +  if (url.protocol !== 'ws:' && url.protocol !== 'wss:') {
 +    return wsEndpoint
-+  }
+   }
+-  if (endpoint.startsWith('https://')) {
+-    return `wss://${endpoint.slice('https://'.length)}`
 +  const pagePort = loc.port || (loc.protocol === 'https:' ? '443' : '80')
 +  const offerPort = url.port || (url.protocol === 'wss:' ? '443' : '80')
 +  if (REWRITABLE_LOCAL_HOSTS.has(url.hostname.toLowerCase()) && pagePort === offerPort) {
@@ -9393,22 +11361,16 @@ index 622c02b..7f57452 100644
 +        : loc.hostname
 +    const formatted = url.toString()
 +    return url.pathname === '/' && !url.search && !url.hash ? formatted.replace(/\/$/, '') : formatted
-+  }
+   }
+-  return endpoint
 +  return wsEndpoint
 +}
 +
- function normalizeWebSocketEndpoint(endpoint: string): string {
--  if (endpoint.startsWith('http://')) {
--    return `ws://${endpoint.slice('http://'.length)}`
--  }
--  if (endpoint.startsWith('https://')) {
--    return `wss://${endpoint.slice('https://'.length)}`
--  }
--  return endpoint
++function normalizeWebSocketEndpoint(endpoint: string): string {
 +  return rewriteSamePortLocalEndpoint(endpoint)
  }
 diff --git a/src/renderer/src/web/pairing/web-runtime-environment.ts b/src/renderer/src/web/pairing/web-runtime-environment.ts
-index 8dd6fec..94dc494 100644
+index 8dd6fec..5479236 100644
 --- a/src/renderer/src/web/pairing/web-runtime-environment.ts
 +++ b/src/renderer/src/web/pairing/web-runtime-environment.ts
 @@ -8,8 +8,12 @@ import {
@@ -9425,7 +11387,52 @@ index 8dd6fec..94dc494 100644
  import { MIGRATED_DEVICE_TOKEN_PREFIX } from '../runtime/security/web-runtime-credential-source'
  import { createNonSecureContextUuid as createBrowserUuid } from '../../../../shared/identifiers/non-secure-context-uuid'
  import { translate } from '@/i18n/i18n'
-@@ -124,7 +128,11 @@ function pairingRevision(environment: StoredWebRuntimeEnvironment): number {
+@@ -17,6 +21,8 @@ import { translate } from '@/i18n/i18n'
+ export type StoredWebRuntimeEnvironment = Omit<PublicKnownRuntimeEnvironment, 'endpoints'> & {
+   /** Ids minted by re-pairs before re-pairing kept the id; read-only, never extended. */
+   compatibleEnvironmentIds?: string[]
++  /** Offers this browser already redeemed for this server, newest last. */
++  usedOfferDeviceIds?: string[]
+   /** The server's descriptor pinned at pairing; see classifyRuntimeHostRePair. */
+   hostDescriptor?: RuntimeHostDescriptor
+   /** Paired where no key can be persisted: kept in memory only, never in localStorage. */
+@@ -31,6 +37,7 @@ export type StoredWebRuntimeEnvironment = Omit<PublicKnownRuntimeEnvironment, 'e
+   }[]
+ }
+ 
++const MAX_USED_OFFER_IDS = 20
+ const ENVIRONMENT_STORAGE_KEY = 'orca.web.runtimeEnvironment.v1'
+ 
+ // Why memory: a session-only pairing's code must not outlive the page (#17399).
+@@ -59,6 +66,11 @@ export function readStoredWebRuntimeEnvironment(): StoredWebRuntimeEnvironment |
+           (environmentId): environmentId is string => typeof environmentId === 'string'
+         )
+       : []
++    const usedOfferDeviceIds = Array.isArray(parsed.usedOfferDeviceIds)
++      ? parsed.usedOfferDeviceIds.filter(
++          (deviceId): deviceId is string => typeof deviceId === 'string'
++        )
++      : []
+     const pairedDeviceId =
+       typeof parsed.pairedDeviceId === 'string' && parsed.pairedDeviceId.trim().length > 0
+         ? parsed.pairedDeviceId.trim()
+@@ -66,6 +78,7 @@ export function readStoredWebRuntimeEnvironment(): StoredWebRuntimeEnvironment |
+     const hostDescriptor = RuntimeHostDescriptorSchema.safeParse(parsed.hostDescriptor).data
+     const {
+       compatibleEnvironmentIds: _unvalidatedIds,
++      usedOfferDeviceIds: _unvalidatedOfferIds,
+       pairedDeviceId: _unvalidatedDeviceId,
+       hostDescriptor: _unvalidatedDescriptor,
+       ...environment
+@@ -74,6 +87,7 @@ export function readStoredWebRuntimeEnvironment(): StoredWebRuntimeEnvironment |
+       ...environment,
+       ...(pairedDeviceId ? { pairedDeviceId } : {}),
+       ...(compatibleEnvironmentIds.length > 0 ? { compatibleEnvironmentIds } : {}),
++      ...(usedOfferDeviceIds.length > 0 ? { usedOfferDeviceIds } : {}),
+       ...(hostDescriptor ? { hostDescriptor } : {})
+     }
+   } catch {
+@@ -124,7 +138,11 @@ function pairingRevision(environment: StoredWebRuntimeEnvironment): number {
  }
  
  export function clearStoredWebRuntimeEnvironment(): void {
@@ -9437,8 +11444,14 @@ index 8dd6fec..94dc494 100644
    window.localStorage.removeItem(ENVIRONMENT_STORAGE_KEY)
  }
  
-@@ -152,7 +160,7 @@ export function createStoredWebRuntimeEnvironment(args: {
+@@ -150,9 +168,13 @@ export function createStoredWebRuntimeEnvironment(args: {
+   const now = Date.now()
+   const pin = match.kind === 'same-host' ? match.pin : args.offer.hostDescriptor
    const compatibleEnvironmentIds = sameHost?.compatibleEnvironmentIds ?? []
++  const usedOfferDeviceIds = [
++    ...(sameHost?.usedOfferDeviceIds ?? []),
++    ...(args.offer.pairedDeviceId ? [args.offer.pairedDeviceId] : [])
++  ].slice(-MAX_USED_OFFER_IDS)
    return {
      id,
 -    name: args.name.trim() || 'Orca Server',
@@ -9446,7 +11459,23 @@ index 8dd6fec..94dc494 100644
      createdAt: sameHost?.createdAt ?? now,
      updatedAt: now,
      // Why bump: request fences compare revisions, and the device token they captured is gone.
-@@ -209,7 +217,7 @@ export function getPreferredWebRuntimeConnection(
+@@ -164,6 +186,7 @@ export function createStoredWebRuntimeEnvironment(args: {
+     ...(args.offer.pairedDeviceId ? { pairedDeviceId: args.offer.pairedDeviceId } : {}),
+     ...(args.connectionDependency ? { connectionDependency: args.connectionDependency } : {}),
+     ...(compatibleEnvironmentIds.length > 0 ? { compatibleEnvironmentIds } : {}),
++    ...(usedOfferDeviceIds.length > 0 ? { usedOfferDeviceIds } : {}),
+     ...(pin ? { hostDescriptor: pin } : {}),
+     ...(isSessionOnlyBrowser() ? { sessionOnly: true as const } : {}),
+     preferredEndpointId: `ws-${id}`,
+@@ -185,6 +208,7 @@ export function redactStoredWebRuntimeEnvironment(
+ ): PublicKnownRuntimeEnvironment {
+   const {
+     compatibleEnvironmentIds: _compatibleEnvironmentIds,
++    usedOfferDeviceIds: _usedOfferDeviceIds,
+     hostDescriptor: _hostDescriptor,
+     sessionOnly: _sessionOnly,
+     ...publicEnvironment
+@@ -209,7 +233,7 @@ export function getPreferredWebRuntimeConnection(
      throw new Error('No runtime endpoint is stored for this web client.')
    }
    return pairedRuntimeConnectionFromOffer({
@@ -9455,7 +11484,7 @@ index 8dd6fec..94dc494 100644
      deviceToken: endpoint.deviceToken,
      publicKeyB64: endpoint.publicKeyB64,
      pairedDeviceId: environment.pairedDeviceId
-@@ -254,5 +262,5 @@ export function replaceStoredTokenWithDeviceKey(
+@@ -254,5 +278,5 @@ export function replaceStoredTokenWithDeviceKey(
  
  function isSessionOnlyBrowser(): boolean {
    const support = readWebDeviceKeySupport()
@@ -9475,6 +11504,38 @@ index 2b34ce6..1c170c0 100644
            isDev: false,
            devLabel: null,
            devBranch: null,
+diff --git a/src/renderer/src/web/preload-api/workspaces/web-repositories-api.ts b/src/renderer/src/web/preload-api/workspaces/web-repositories-api.ts
+index 04bd1d8..3d7eb40 100644
+--- a/src/renderer/src/web/preload-api/workspaces/web-repositories-api.ts
++++ b/src/renderer/src/web/preload-api/workspaces/web-repositories-api.ts
+@@ -25,11 +25,11 @@ export function createReposApi(): NonNullable<Partial<PreloadApi>['repos']> {
+     listWslMoved: async () => [],
+     // WSL hosts are a desktop's own; a paired web client lists its one runtime live.
+     listHostCatalogSnapshots: async () => ({}),
+-    add: async ({ path, kind, displayName }) => {
++    add: async ({ path, kind, displayName, initializeGit, scaffold }) => {
+       invalidateRuntimeWorktreeCaches()
+       const owned = await callRuntimeResultWithOwner<{ repo: Repo } | { error: string }>(
+         'repo.add',
+-        { path, kind, displayName }
++        { path, kind, displayName, initializeGit, scaffold }
+       )
+       return withRuntimeRepoMutationOwner(owned.result, owned.hostId)
+     },
+@@ -64,11 +64,11 @@ export function createReposApi(): NonNullable<Partial<PreloadApi>['repos']> {
+     checkCloneTarget: async (args) =>
+       (await callRuntimeResult<{ target: CloneTargetCheck }>('repo.checkCloneTarget', args)).target,
+     cloneAbort: () => Promise.resolve(),
+-    create: async ({ parentPath, name, kind }) => {
++    create: async ({ parentPath, name, kind, scaffold }) => {
+       invalidateRuntimeWorktreeCaches()
+       const owned = await callRuntimeResultWithOwner<{ repo: Repo } | { error: string }>(
+         'repo.create',
+-        { parentPath, name, kind }
++        { parentPath, name, kind, scaffold }
+       )
+       return withRuntimeRepoMutationOwner(owned.result, owned.hostId)
+     },
 diff --git a/src/renderer/src/web/preload-api/workspaces/web-workspace-session-api.ts b/src/renderer/src/web/preload-api/workspaces/web-workspace-session-api.ts
 index f167de3..57290d4 100644
 --- a/src/renderer/src/web/preload-api/workspaces/web-workspace-session-api.ts
@@ -10292,6 +12353,22 @@ index fb72341..8fc4c5e 100644
  
  // Why: `*` also matches the ignore file itself. Un-ignoring it (`!.gitignore`) left
  // `?? .orca/.gitignore` behind, which still blocked a plain workspace delete.
+diff --git a/src/shared/file-listing/server-directory-create.ts b/src/shared/file-listing/server-directory-create.ts
+new file mode 100644
+index 0000000..f1716ab
+--- /dev/null
++++ b/src/shared/file-listing/server-directory-create.ts
+@@ -0,0 +1,10 @@
++export type ServerDirectoryCreateFailure = 'invalid-name' | 'exists' | 'denied' | 'parent-missing'
++
++export type ServerDirectoryCreateResult =
++  | { created: true; path: string }
++  | { created: false; reason: ServerDirectoryCreateFailure }
++
++/** One new path segment; the host still decides which characters its filesystem accepts. */
++export function isServerDirectoryName(name: string): boolean {
++  return name !== '' && name !== '.' && name !== '..' && !/[\\/\0]/.test(name)
++}
 diff --git a/src/shared/i18n/orca-i18n-instance.ts b/src/shared/i18n/orca-i18n-instance.ts
 index ab7a90c..d3c73c4 100644
 --- a/src/shared/i18n/orca-i18n-instance.ts
@@ -10720,6 +12797,96 @@ index dc51aae..f673293 100644
  export const SERVE_COORDINATION_PROTOCOL = 1
  /** orcad restarts its own browser helper; under the serve prefix so older installers park it too. */
  export const ORCAD_BROWSER_PARK_LABEL = `${SERVE_LAUNCHD_LABEL_PREFIX}.orcad-browser`
+diff --git a/src/shared/repository/creation/initialize-git-mode.ts b/src/shared/repository/creation/initialize-git-mode.ts
+new file mode 100644
+index 0000000..412b212
+--- /dev/null
++++ b/src/shared/repository/creation/initialize-git-mode.ts
+@@ -0,0 +1,4 @@
++/** How far adding a Git project may go when the folder is no repository yet. */
++export const INITIALIZE_GIT_MODES = ['if-empty', 'always'] as const
++
++export type InitializeGitMode = (typeof INITIALIZE_GIT_MODES)[number]
+diff --git a/src/shared/rpc-contract/filesystem/files-params.ts b/src/shared/rpc-contract/filesystem/files-params.ts
+index 168b5e9..a6b875e 100644
+--- a/src/shared/rpc-contract/filesystem/files-params.ts
++++ b/src/shared/rpc-contract/filesystem/files-params.ts
+@@ -134,6 +134,13 @@ export const ServerDirectoryBrowse = lazyZodSchema(() =>
+   })
+ )
+ 
++export const ServerDirectoryCreate = lazyZodSchema(() =>
++  z.object({
++    parentPath: z.string().min(1),
++    name: z.string()
++  })
++)
++
+ export const FileChunkRange = {
+   offset: z.number().int().nonnegative(),
+   length: z
+diff --git a/src/shared/rpc-contract/projects/repo-params.ts b/src/shared/rpc-contract/projects/repo-params.ts
+index 7dd2fd3..aafe646 100644
+--- a/src/shared/rpc-contract/projects/repo-params.ts
++++ b/src/shared/rpc-contract/projects/repo-params.ts
+@@ -1,3 +1,4 @@
++import { INITIALIZE_GIT_MODES } from '../../repository/creation/initialize-git-mode'
+ import { WorkspaceHookSettingsSchema } from '../../workspace-setup/hooks/workspace-hook-settings-schema'
+ import { z } from 'zod'
+ import { lazyZodSchema } from '../../schema/lazy-zod-schema'
+@@ -24,7 +25,11 @@ export const RepoPath = lazyZodSchema(() =>
+     kind: z.enum(['git', 'folder']).optional(),
+     displayName: OptionalString,
+     // A WSL host's agents-only folder on a Windows drive; hosts without the capability drop it and refuse.
+-    allowWindowsDrive: OptionalBoolean
++    allowWindowsDrive: OptionalBoolean,
++    // Older hosts drop it and report a folder that is no repository, which the client offers to open as a folder.
++    initializeGit: z.enum(INITIALIZE_GIT_MODES).optional(),
++    // Start an empty folder with the ontology files of a new Dynamic Ontop project.
++    scaffold: OptionalBoolean
+   })
+ )
+ 
+@@ -32,7 +37,8 @@ export const RepoCreate = lazyZodSchema(() =>
+   z.object({
+     parentPath: requiredString('Missing parent path'),
+     name: requiredString('Missing repo name'),
+-    kind: z.enum(['git', 'folder']).optional()
++    kind: z.enum(['git', 'folder']).optional(),
++    scaffold: OptionalBoolean
+   })
+ )
+ 
+diff --git a/src/shared/rpc-contract/rpc-params-catalog.generated.ts b/src/shared/rpc-contract/rpc-params-catalog.generated.ts
+index 1673f41..1b16fbb 100644
+--- a/src/shared/rpc-contract/rpc-params-catalog.generated.ts
++++ b/src/shared/rpc-contract/rpc-params-catalog.generated.ts
+@@ -526,7 +526,8 @@ import {
+   FileUnwatch,
+   HostPathsExist,
+   ResolveTerminalPath,
+-  ServerDirectoryBrowse
++  ServerDirectoryBrowse,
++  ServerDirectoryCreate
+ } from './filesystem/files-params'
+ import {
+   FileSaveAbort,
+@@ -1881,6 +1882,7 @@ export const RPC_PARAMS_BY_METHOD = {
+   'files.createDir': FileMutationOpen,
+   'files.createDirNoClobber': FileMutationOpen,
+   'files.createFile': FileMutationOpen,
++  'files.createServerDir': ServerDirectoryCreate,
+   'files.delete': FileDelete,
+   'files.formatText': FileFormatText,
+   'files.hostPathsExist': HostPathsExist,
+@@ -2666,6 +2668,7 @@ export const RPC_PARAMS_BY_METHOD = {
+ // Why: these methods bind a schema the shared contract cannot hold because its value
+ // graph reaches into src/main. Listing them keeps the gap visible instead of absent.
+ export const RPC_METHODS_WITHOUT_SHARED_PARAMS: readonly string[] = [
++  'dyontop.ontology',
+   'emulator.install',
+   'orchestration.send',
+   'orchestration.taskUpdate'
 diff --git a/src/shared/rpc-contract/workspace-layout/workspace-layout-params.ts b/src/shared/rpc-contract/workspace-layout/workspace-layout-params.ts
 index 12d62a3..b2d53e8 100644
 --- a/src/shared/rpc-contract/workspace-layout/workspace-layout-params.ts

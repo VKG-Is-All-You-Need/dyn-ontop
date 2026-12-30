@@ -10,6 +10,8 @@ import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Locale;
 import java.util.Set;
 
 import static it.unibz.inf.ontop.studio.StudioRuntime.JSON;
@@ -123,13 +125,7 @@ final class StudioAgentMcp {
             if (available(tool) && tool.mcpName().equals(name)) selected = tool;
         }
         if (selected == null) throw new IllegalArgumentException("Unknown workspace tool.");
-        var fields = arguments.fieldNames();
-        while (fields.hasNext()) {
-            String field = fields.next();
-            if (!selected.arguments.contains(field) || StudioWorkspaceTools.fileArgument(field)) {
-                throw new IllegalArgumentException("The tool does not accept one of the supplied arguments.");
-            }
-        }
+        arguments = canonicalArguments(selected, arguments);
         ObjectNode data;
         try {
             ObjectNode coerced = arguments.deepCopy();
@@ -152,6 +148,34 @@ final class StudioAgentMcp {
                     : StudioAgentCli.message(failure));
         }
         return toolResult(data);
+    }
+
+    /**
+     * Some model clients write a hyphenated name such as save-as with its own quotes, or as saveAs or save_as.
+     * Each spelling maps to the one published argument it can mean; anything else is refused by name.
+     */
+    private static ObjectNode canonicalArguments(StudioWorkspaceTools.Tool tool, ObjectNode given) {
+        var accepted = new ArrayList<String>();
+        for (String name : tool.arguments) if (!StudioWorkspaceTools.fileArgument(name)) accepted.add(name);
+        var result = JSON.createObjectNode();
+        var fields = given.fields();
+        while (fields.hasNext()) {
+            var field = fields.next();
+            String name = accepted.contains(field.getKey()) ? field.getKey() : canonicalName(field.getKey());
+            if (!accepted.contains(name)) {
+                String shown = field.getKey().length() > 60 ? field.getKey().substring(0, 60) + "..." : field.getKey();
+                throw new IllegalArgumentException("The tool does not accept the argument " + shown + ". "
+                        + (accepted.isEmpty() ? "It takes no arguments." : "Accepted arguments: " + String.join(", ", accepted) + "."));
+            }
+            if (result.has(name)) throw new IllegalArgumentException("Supply " + name + " once.");
+            result.set(name, field.getValue());
+        }
+        return result;
+    }
+
+    private static String canonicalName(String given) {
+        return given.replaceAll("^[\\s\"'`\\\\]+|[\\s\"'`\\\\]+$", "").replaceFirst("^--", "")
+                .replaceAll("([a-z0-9])([A-Z])", "$1-$2").replace('_', '-').toLowerCase(Locale.ROOT);
     }
 
     private ObjectNode sessionTool(SessionTool tool, ObjectNode arguments) {
@@ -226,13 +250,24 @@ final class StudioAgentMcp {
         sb.append("Dynamic Ontop workspace MCP server. Follow these workflow rules:\n");
         sb.append("1. Always inspect before proposing or editing:\n");
         sb.append("   - Sources: workspace_sources_list -> workspace_source_catalog / workspace_source_sample.\n");
+        if (!bot) {
+            sb.append("     When you add or prepare data files, register each one in the project's dyontop-sources.json and write its description yourself: "
+                    + "2-4 plain sentences in the user's language saying what the data is, where it comes from, what one row or section stands for, and what to watch out for. "
+                    + "Studio shows this text as the introduction of the data. Look at the real content first and never guess. "
+                    + "Register only data: never README files, or the ontology, mapping, Action, function, shape and other files named in dyontop.json.\n");
+        }
         sb.append("   - Pipelines: workspace_pipeline_list -> workspace_pipeline_inspect (returns full spec + 4-buffer rows)");
         sb.append(bot ? ".\n" : " -> workspace_pipeline_propose.\n");
+        if (!bot) {
+            sb.append("   - Facts from documents: workspace_ontology_inspect(view=tbox) -> workspace_source_sample -> workspace_pipeline_extract. "
+                    + "Every entry needs an exact quote. Accepted entries are added and the user can remove them; to correct one, submit the whole list again. Never write them into the facts file yourself.\n");
+        }
         sb.append("   - Ontology & mappings: workspace_ontology_inspect (view: summary|tbox|mappings|shapes|draft_diff)");
         sb.append(bot ? ".\n" : " -> workspace_ontology_propose (ops[]).\n");
         sb.append("   - Offline functions, Action contracts & DuckDB tests: workspace_function_action_inspect (view: summary|functions|actions|test_suites|draft_diff)");
         sb.append(bot ? ".\n" : " -> workspace_function_action_propose.\n");
-        sb.append("2. All *_propose tools stage non-destructive drafts under .dyontop/ and never publish or mutate business databases. Operator confirmation in Studio is required to apply or publish.\n");
+        sb.append("2. Ontology, function and Action proposals are staged under .dyontop/ and take effect when the user publishes them. A pipeline proposal is used and applied right away: its rows go into the project's own database file and its mapping is staged. No tool publishes or changes business databases. Follow nextStep in each result.\n");
+        sb.append("   After staging, tell the user in one sentence to click Publish (一键发布) above the chat box. That one click publishes the ontology, functions and Actions together.\n");
         if (!bot) {
             sb.append("3. save-as conventions differ by tool:\n");
             sb.append("   - workspace_import, workspace_build_vkg, workspace_edit_model, workspace_draft_action, workspace_configure: new .zip filename inside the import directory.\n");

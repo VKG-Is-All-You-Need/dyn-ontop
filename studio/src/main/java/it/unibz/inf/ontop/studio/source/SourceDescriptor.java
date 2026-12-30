@@ -39,6 +39,7 @@ public final class SourceDescriptor {
 
     private final String id;
     private final String label;
+    private final String description;
     private final SourceKind kind;
     private final String adapter;
     private final boolean enabled;
@@ -50,6 +51,13 @@ public final class SourceDescriptor {
     private final String status;
 
     public SourceDescriptor(String id, String label, SourceKind kind, String adapter,
+                            boolean enabled, boolean autoDiscovered, boolean pushdownCapable,
+                            String origin, ObjectNode config, SecretRef secretRef, String status) {
+        this(id, label, "", kind, adapter, enabled, autoDiscovered, pushdownCapable, origin, config, secretRef, status);
+    }
+
+    /** @param description what the data is, in the words of whoever registered it; empty when nobody has written one. */
+    public SourceDescriptor(String id, String label, String description, SourceKind kind, String adapter,
                             boolean enabled, boolean autoDiscovered, boolean pushdownCapable,
                             String origin, ObjectNode config, SecretRef secretRef, String status) {
         if (id == null || !id.matches("[A-Za-z0-9._:-]{1,128}")) {
@@ -66,6 +74,7 @@ public final class SourceDescriptor {
         }
         this.id = id;
         this.label = label.strip();
+        this.description = description == null ? "" : description.strip();
         this.kind = kind;
         this.adapter = adapter;
         this.enabled = enabled;
@@ -79,6 +88,7 @@ public final class SourceDescriptor {
 
     public String id() { return id; }
     public String label() { return label; }
+    public String description() { return description; }
     public SourceKind kind() { return kind; }
     public String adapter() { return adapter; }
     public boolean enabled() { return enabled; }
@@ -93,6 +103,7 @@ public final class SourceDescriptor {
         ObjectNode node = mapper.createObjectNode()
                 .put("id", id)
                 .put("label", label)
+                .put("description", description)
                 .put("category", kind.wireId())
                 .put("adapter", adapter)
                 .put("enabled", enabled)
@@ -117,6 +128,7 @@ public final class SourceDescriptor {
                 .put("adapter", adapter)
                 .put("enabled", enabled)
                 .put("status", status);
+        if (!description.isEmpty()) node.put("description", description);
         node.set("config", config.deepCopy());
         if (secretRef != null) {
             node.set("secretRef", secretRef.toJson(mapper));

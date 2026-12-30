@@ -335,6 +335,19 @@ public final class StudioSourceSupport {
                                                              Path projectRoot,
                                                              List<String> docRelativePaths,
                                                              Path dataDir) throws Exception {
+        return extractDocumentReviewCandidates(baseWorkspace, projectRoot, docRelativePaths, dataDir, null, new ArrayList<>());
+    }
+
+    /**
+     * @param found facts an agent found, or null to look for them with the built-in sentence rules
+     * @param problems receives one line for every found fact that was not accepted
+     */
+    public static ObjectNode extractDocumentReviewCandidates(ObjectNode baseWorkspace,
+                                                             Path projectRoot,
+                                                             List<String> docRelativePaths,
+                                                             Path dataDir,
+                                                             JsonNode found,
+                                                             List<String> problems) throws Exception {
         ObjectNode base = baseWorkspace == null ? StudioWorkspaceTools.emptyWorkspace() : baseWorkspace.deepCopy();
         ObjectNode staged = base.deepCopy();
         List<StudioSourceFacts.Input> inputs = new ArrayList<>();
@@ -368,7 +381,9 @@ public final class StudioSourceSupport {
              StudioQuery query = runtime.openWorkspaceQuery()) {
             StudioObjectReader reader = base.path("documents").path("mapping").asText("").isBlank()
                     ? null : new StudioObjectReader(runtime, query);
-            plan = StudioKnowledgeReview.documents(null, staged, fileNames, reader, trace, null);
+            plan = found == null
+                    ? StudioKnowledgeReview.documents(null, staged, fileNames, reader, trace, null)
+                    : StudioKnowledgeReview.submitted(staged, fileNames, reader, trace, found, problems);
         }
         Map<String, StudioKnowledgeReview.Evidence> evidenceByHeader = new LinkedHashMap<>();
         for (StudioKnowledgeReview.Evidence ev : plan.evidence) {
@@ -457,6 +472,34 @@ public final class StudioSourceSupport {
              StudioQuery query = new StudioQuery(drivers)) {
             return query.run(payload, trace, null);
         }
+    }
+
+    /**
+     * The document that changed underneath a staged draft, or "" when the draft can still be published.
+     * Only the documents the draft replaces count, so publishing the ontology does not invalidate a separate Action draft.
+     */
+    public static String draftBaseConflict(JsonNode session, String liveTopology, Map<String, String> liveDigests) {
+        String topology = session.path("topology").asText(liveTopology);
+        boolean firstPublish = "UNBOUND".equals(topology) && "FILES".equals(liveTopology);
+        if (!topology.equals(liveTopology) && !firstPublish) return "configuration";
+        for (JsonNode role : session.path("modifiedRoles")) {
+            String key = role.asText() + "Sha256";
+            if (!session.path("baseDigests").path(key).asText("").equals(liveDigests.get(key))) return role.asText();
+        }
+        return "";
+    }
+
+    /** Live digests, keeping the recorded one for every document the draft had already changed. */
+    public static ObjectNode draftBaseDigests(JsonNode existingSession, Map<String, String> liveDigests) {
+        ObjectNode digests = json().createObjectNode();
+        liveDigests.forEach(digests::put);
+        if (existingSession != null) {
+            for (JsonNode role : existingSession.path("modifiedRoles")) {
+                String key = role.asText() + "Sha256";
+                digests.put(key, existingSession.path("baseDigests").path(key).asText(""));
+            }
+        }
+        return digests;
     }
 
     public static void atomicWriteUtf8(Path target, String content) throws IOException {

@@ -179,6 +179,8 @@ dyontop workspace receipt --endpoint http://127.0.0.1:8090 --id EXECUTION_ID
 
 从未导入的资料起步时，启动 `dyontop agent mcp --import-dir ./inputs`。客户端可以先调用 `workspace_import_preview`，再用 `workspace_import` 将选中的资料组装到新的 ZIP。成功后同一会话会使用新草稿。这个入口也开放 `workspace_build_vkg`、`workspace_edit_model`、`workspace_draft_action` 和 `workspace_configure`。每次生成可填写一个未被占用的 `save-as` 文件名，输出位置固定在启动时选定的目录。已发布动作由 MCP 预检，正式提交使用桌面审阅或 CLI 的 `apply --confirm`。
 
+参数名以工具 schema 为准，例如 `save-as`。部分模型会把带连字符的名字写成带引号的 `"save-as"`，或写成 `saveAs`、`save_as`，服务端按同一参数处理。其他名字会被拒绝，错误中列出该工具接受的参数。
+
 ## 验收覆盖
 
 原生界面验收覆盖主题切换、项目目录选择、资料导入、版本对比与回溯、技能预览与解除。Linux 原生界面、CLI 与 MCP 用独立的 PostgreSQL 预约库验证实际关系、VKG 与 Action 草稿、预检、幂等重试、执行回执和数据库审计。 [桌面验收源码](../../build/distribution/src/test/dyontop_desktop/DesktopSmokeAgent.java) · [实库验收源码](../../build/distribution/src/test/dyontop_desktop_booking.py)

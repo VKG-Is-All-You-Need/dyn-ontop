@@ -55,7 +55,7 @@ export function ActionDiffDrawer({
           <DialogDescription className="text-xs">
             {t(
               'Compare disk baseline against staged drafts in .dyontop/actions before CAS publishing.',
-              '在执行 CAS 发布前，对比磁盘基线与 .dyontop/actions 暂存草稿差异。'
+              '左边是已发布的内容，右边是草稿。'
             )}
           </DialogDescription>
         </DialogHeader>
@@ -81,7 +81,7 @@ export function ActionDiffDrawer({
             )
           })}
           {diff ? (
-            <span className="ml-auto font-mono text-[10px] text-muted-foreground">
+            <span className="ml-auto font-mono text-xs text-muted-foreground">
               {diff.topology}
               {diff.draftRevision ? ` · ${diff.draftRevision.slice(0, 10)}` : ''}
             </span>

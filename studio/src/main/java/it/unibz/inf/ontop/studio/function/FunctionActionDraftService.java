@@ -13,6 +13,7 @@ import it.unibz.inf.ontop.action.function.FunctionPushdownTranspiler;
 import it.unibz.inf.ontop.action.function.OntologyFunctionSpec;
 import it.unibz.inf.ontop.studio.StudioSourceSupport;
 import it.unibz.inf.ontop.studio.StudioToolValidationException;
+import it.unibz.inf.ontop.studio.modeler.ModelerDraftService;
 import it.unibz.inf.ontop.studio.modeler.OntologyTurtleCodec;
 import org.eclipse.rdf4j.model.Literal;
 import org.eclipse.rdf4j.model.Model;
@@ -162,13 +163,7 @@ public final class FunctionActionDraftService {
         String draftRevision = "";
         if (hasDraft) {
             draftRevision = session.path("draftRevision").asText("");
-            JsonNode storedBase = session.path("baseDigests");
-            for (Map.Entry<String, String> e : base.baseDigests.entrySet()) {
-                if (!storedBase.path(e.getKey()).asText("").equals(e.getValue())) {
-                    baseConflict = true;
-                    break;
-                }
-            }
+            baseConflict = !StudioSourceSupport.draftBaseConflict(session, base.topology, base.baseDigests).isEmpty();
             for (JsonNode r : session.path("modifiedRoles")) modifiedRoles.add(r.asText());
         }
 
@@ -1023,6 +1018,9 @@ public final class FunctionActionDraftService {
         return out;
     }
 
+    private static final String OWL_DATATYPE_PROPERTY = "http://www.w3.org/2002/07/owl#DatatypeProperty";
+    private static final String RDFS_NS = "http://www.w3.org/2000/01/rdf-schema#";
+
     public static ObjectNode publish(Path projectRoot, JsonNode request, Path dataDir) throws Exception {
         Path root = StudioSourceSupport.projectRoot(projectRoot);
         ObjectMapper mapper = StudioSourceSupport.json();
@@ -1040,12 +1038,10 @@ public final class FunctionActionDraftService {
         }
 
         Baseline live = readBaseline(root);
-        JsonNode storedBase = session.path("baseDigests");
-        for (Map.Entry<String, String> e : live.baseDigests.entrySet()) {
-            if (!storedBase.path(e.getKey()).asText("").equals(e.getValue())) {
-                return mapper.createObjectNode().put("ok", false).put("code", "BASE_CONFLICT")
-                        .put("message", "Project baseline changed on disk (" + e.getKey() + "). Reload or discard draft.");
-            }
+        String conflict = StudioSourceSupport.draftBaseConflict(session, live.topology, live.baseDigests);
+        if (!conflict.isEmpty()) {
+            return mapper.createObjectNode().put("ok", false).put("code", "BASE_CONFLICT")
+                    .put("message", "The project's " + conflict + " changed after this draft was made. Discard the draft and stage it again.");
         }
 
         Set<String> modifiedRoles = new LinkedHashSet<>();
@@ -1067,6 +1063,11 @@ public final class FunctionActionDraftService {
         if (modifiedRoles.contains("functions") && dFns != null) docs.put("functions", dFns);
         if (modifiedRoles.contains("definitions") && dActs != null) docs.put("definitions", dActs);
         if (modifiedRoles.contains("writes") && dWr != null) docs.put("writes", dWr);
+        List<String> declared = declareIdentityProperties(docs, loadScene(root, dataDir).path("actions"));
+        if (!declared.isEmpty()) {
+            dOnt = docs.path("ontology").asText();
+            modifiedRoles.add("ontology");
+        }
         StudioSourceSupport.validateWorkspaceActionsOffline(candidate);
 
         // Require all staged boundary test suites to pass before CAS publish.
@@ -1138,7 +1139,76 @@ public final class FunctionActionDraftService {
         ObjectNode out = mapper.createObjectNode().put("ok", true).put("topology", live.topology);
         ArrayNode pub = out.putArray("publishedRoles");
         modifiedRoles.forEach(pub::add);
+        declared.forEach(out.putArray("declaredProperties")::add);
         return out;
+    }
+
+    /** Why the staged functions and Actions could not be published together with the staged ontology, or "". */
+    static String publishBlocker(Path projectRoot, JsonNode scene) {
+        try {
+            Path root = StudioSourceSupport.projectRoot(projectRoot);
+            ObjectNode candidate = ModelerDraftService.buildCandidateWorkspaceDraft(root);
+            ObjectNode docs = candidate.withObjectProperty("documents");
+            Map<String, String> drafts = Map.of("ontology", DRAFT_ONTOLOGY_TTL, "mapping", DRAFT_MAPPING_OBDA,
+                    "shapes", DRAFT_SHAPES_TTL, "functions", DRAFT_FUNCTIONS,
+                    "definitions", DRAFT_ACTIONS_TTL, "writes", DRAFT_WRITES_YAML);
+            for (JsonNode role : scene.path("modifiedRoles")) {
+                String text = readDraftIfExists(root, drafts.get(role.asText()));
+                if (text != null) docs.put(role.asText(), text);
+            }
+            declareIdentityProperties(docs, scene.path("actions"));
+            StudioSourceSupport.validateWorkspaceActionsOffline(candidate);
+            return "";
+        } catch (Exception e) {
+            return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        }
+    }
+
+    /**
+     * The compiler names an Action's tenant, key and version properties after their columns, so the author may never
+     * have seen them. Declare the ones the ontology lacks; any other unknown term stays an error.
+     */
+    private static List<String> declareIdentityProperties(ObjectNode docs, JsonNode actions) throws Exception {
+        String ontology = docs.path("ontology").asText("");
+        var parsed = StudioSourceSupport.parseOwlOntology(ontology);
+        if (parsed.isEmpty()) return List.of();
+        try {
+            OntologyTurtleCodec.parseOntology(ontology);
+        } catch (Exception e) {
+            return List.of();
+        }
+        Set<String> known = new LinkedHashSet<>();
+        parsed.get().signature().forEach(entity -> known.add(entity.getIRI().toString()));
+
+        Map<String, Set<String>> domains = new LinkedHashMap<>();
+        Map<String, Set<String>> ranges = new LinkedHashMap<>();
+        for (JsonNode action : actions) {
+            if (!"EXISTING".equals(action.path("targetMode").asText()) || !known.contains(action.path("targetClassIri").asText())) continue;
+            for (String field : List.of("tenantPredicate", "keyPredicate", "versionPredicate")) {
+                String iri = action.path(field).asText("");
+                if (iri.isEmpty() || known.contains(iri)) continue;
+                domains.computeIfAbsent(iri, key -> new LinkedHashSet<>()).add(action.path("targetClassIri").asText());
+                Set<String> range = ranges.computeIfAbsent(iri, key -> new LinkedHashSet<>());
+                for (JsonNode column : action.path("columns")) {
+                    if (iri.equals(column.path("propertyIri").asText())) range.add(column.path("datatypeIri").asText());
+                }
+            }
+        }
+        if (domains.isEmpty()) return List.of();
+        StringBuilder text = new StringBuilder(ontology.endsWith("\n") ? ontology : ontology + "\n");
+        text.append("\n# Identity properties used by the Actions\n");
+        domains.forEach((iri, classes) -> {
+            text.append(StudioSourceSupport.checkAbsoluteIriTerm(iri)).append(" a <").append(OWL_DATATYPE_PROPERTY).append(">");
+            // Several domains would mean "all of these classes at once", so a shared property gets none.
+            if (classes.size() == 1) text.append(" ;\n    <").append(RDFS_NS).append("domain> ").append(StudioSourceSupport.checkAbsoluteIriTerm(classes.iterator().next()));
+            Set<String> range = ranges.get(iri);
+            if (range.size() == 1 && !range.contains("")) {
+                text.append(" ;\n    <").append(RDFS_NS).append("range> ").append(StudioSourceSupport.checkAbsoluteIriTerm(range.iterator().next()));
+            }
+            text.append(" .\n");
+        });
+        docs.put("ontology", text.toString());
+        return new ArrayList<>(domains.keySet());
     }
 
     public static ObjectNode discard(Path projectRoot) throws IOException {
@@ -1190,12 +1260,7 @@ public final class FunctionActionDraftService {
                         e.getValue());
             }
         }
-        ObjectNode baseDigests = StudioSourceSupport.json().createObjectNode();
-        if (existing != null && existing.path("baseDigests").isObject()) {
-            baseDigests.setAll((ObjectNode) existing.path("baseDigests"));
-        } else {
-            base.baseDigests.forEach(baseDigests::put);
-        }
+        ObjectNode baseDigests = StudioSourceSupport.draftBaseDigests(existing, base.baseDigests);
         String draftRev = sha256Text(ont + "\0" + map + "\0" + shp + "\0" + fns + "\0" + acts + "\0" + wr
                 + "\0" + String.join(",", modifiedRoles));
         ObjectNode session = StudioSourceSupport.json().createObjectNode()

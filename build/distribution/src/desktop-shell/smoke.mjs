@@ -606,6 +606,7 @@ try {
   const ontology = desktop.page.getByRole('region', { name: 'Maintenance example · Dynamic ontology' });
   await ontology.locator('[data-workbench-module="sources"]').waitFor();
   await ontology.locator('[data-workbench-module="ontology"]').click();
+  await ontology.getByRole('tab', { name: 'Objects and Actions' }).click();
   await ontology.getByText('Pump P-17', { exact: true }).first().waitFor();
   await ontology.getByLabel('Riverside Plant', { exact: true }).click();
   await ontology.getByRole('heading', { name: 'Riverside Plant', exact: true }).waitFor();
@@ -649,7 +650,7 @@ try {
   await secondButton.click();
   const second = desktop.page.getByRole('region', { name: 'Second project · Dynamic ontology' });
   await second.locator('[data-workbench-module="ontology"]').click();
-  await second.getByRole('tab', { name: 'Project configuration' }).waitFor();
+  await second.getByRole('tab', { name: 'Project configuration' }).click();
   assert.equal(await second.getByRole('tab', { name: 'Objects and Actions' }).isDisabled(), true);
   assert.equal(await second.getByText('Pump P-17', { exact: true }).count(), 0);
   await second.getByRole('button', { name: 'Relative path for Default SPARQL query', exact: true }).click();
@@ -672,6 +673,7 @@ try {
   assert.equal(JSON.parse(await readFile(join(sampleProject, 'dyontop.json'), 'utf8')).workspace, 'Maintenance graph.zip');
   await ontologyButton.click();
   await ontology.locator('[data-workbench-module="ontology"]').click();
+  await ontology.getByRole('tab', { name: 'Objects and Actions' }).click();
   await ontology.getByText('Pump P-17', { exact: true }).first().waitFor();
   console.log('Two project rows opened separate ontologies and saved changes only in the second project.');
 
@@ -731,7 +733,7 @@ try {
   desktop = await openDesktop();
   await desktop.page.getByText('Dynamic Ontop test bot', { exact: true }).first().waitFor();
   await desktop.page.getByRole('button', { name: 'Ontology · Second project', exact: true }).first().click();
-  await desktop.page.getByRole('region', { name: 'Second project · Dynamic ontology' }).getByText('dyontop.json', { exact: true }).first().waitFor();
+  await desktop.page.getByRole('region', { name: 'Second project · Dynamic ontology' }).locator('[data-workbench-module="ontology"]').waitFor();
   assert.equal(await readFile(registry, 'utf8'), initialRegistry);
   await closeDesktop(desktop);
   desktop = undefined;

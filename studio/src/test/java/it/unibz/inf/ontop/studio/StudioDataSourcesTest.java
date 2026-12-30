@@ -128,6 +128,14 @@ public class StudioDataSourcesTest {
         var sample = registry.handleCommand(root, JSON.createObjectNode().put("operation", "sample")
                 .put("sourceId", dbId).put("table", "equipment").put("limit", 5));
         assertTrue(sample.path("ok").asBoolean());
+
+        // Another process may be reading the same file, so nothing here may take the write lock.
+        var settings = new java.util.Properties();
+        settings.setProperty("jdbc.url", "jdbc:duckdb:" + dbFile);
+        try (Connection reader = StudioSourceSupport.openJdbcConnection(temp.newFolder("app-data-reader").toPath(), settings);
+             Statement st = reader.createStatement()) {
+            assertThrows(java.sql.SQLException.class, () -> st.execute("DELETE FROM equipment"));
+        }
         assertEquals(2, sample.path("rows").size());
     }
 
@@ -165,15 +173,129 @@ public class StudioDataSourcesTest {
         var good = JSON.createObjectNode().put("operation", "save").put("revision", "");
         var goodManifest = good.putObject("manifest").put("schemaVersion", 1);
         var srcObj = goodManifest.putArray("sources").addObject()
-                .put("id", "ok-csv").put("label", "OK CSV").put("category", "structured-file").put("adapter", "duckdb-file");
+                .put("id", "ok-csv").put("label", "OK CSV").put("description", " Pumps on site.\nOne row is one pump. ").put("category", "structured-file").put("adapter", "duckdb-file");
         srcObj.putObject("config").put("path", "ok.csv").put("format", "csv");
         srcObj.putObject("secretRef").put("kind", "session").put("alias", "ok-alias");
         var saved = registry.handleCommand(root, good);
         assertTrue(saved.path("ok").asBoolean());
         assertTrue(Files.exists(root.resolve(SourceManifestStore.MANIFEST)));
+        String description = "Pumps on site.\nOne row is one pump.";
+        assertEquals(description, saved.path("sources").path(0).path("description").asText());
+        assertEquals(description, JSON.readTree(root.resolve(SourceManifestStore.MANIFEST).toFile())
+                .path("sources").path(0).path("description").asText());
         assertFalse(Files.exists(root.resolve(StudioProjectOntology.MANIFEST)));
         // Stale revision must fail.
         assertThrows(java.io.IOException.class, () -> registry.handleCommand(root, good));
+    }
+
+    @Test
+    public void listsEachDataSourceOnceAndLeavesOutTheProjectsOwnFiles() throws Exception {
+        Path root = temp.newFolder("project-own-files").toPath().toRealPath();
+        Files.createDirectories(root.resolve("ontology"));
+        Files.createDirectories(root.resolve("data"));
+        Files.createDirectories(root.resolve(".runtime"));
+        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:" + root.resolve("data/school.duckdb"));
+             Statement st = conn.createStatement()) {
+            st.execute("CREATE TABLE course (id VARCHAR PRIMARY KEY)");
+        }
+        Files.writeString(root.resolve("dyontop.json"), "{\"schemaVersion\":1,\"files\":{\"ontology\":\"ontology/model.ttl\","
+                + "\"jdbc\":\"ontology/database.properties\",\"facts\":\"ontology/facts.nq\",\"functions\":\"ontology/functions.json\"}}");
+        Files.writeString(root.resolve("ontology/model.ttl"),
+                "<https://example.org/Course> a <http://www.w3.org/2002/07/owl#Class> .\n");
+        Files.writeString(root.resolve("ontology/facts.nq"),
+                "<https://example.org/c1> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://example.org/Course> .\n");
+        Files.writeString(root.resolve("ontology/functions.json"), "{\"functions\":[]}");
+        Files.writeString(root.resolve("ontology/database.properties"),
+                "jdbc.url=jdbc:duckdb:../data/school.duckdb\njdbc.driver=org.duckdb.DuckDBDriver\n");
+        Files.writeString(root.resolve("README.md"), "# Project\n");
+        Files.writeString(root.resolve("data/README.md"), "# Data\n");
+        Files.writeString(root.resolve("data/courses.csv"), "id\nc1\n");
+        Files.writeString(root.resolve(".runtime/leftover.csv"), "id\n1\n");
+
+        DataSourceRegistry registry = DataSourceRegistry.createDefault(temp.newFolder("app-data-own").toPath());
+        var expected = java.util.Set.of("auto-vkg-primary", "ontology/facts.nq", "data/courses.csv");
+        var listed = registry.handleCommand(root, JSON.createObjectNode().put("operation", "list"));
+        assertEquals(expected, shownSources(listed));
+
+        // An agent may have registered every generated entry before; they still do not count as data.
+        var all = JSON.createObjectNode().put("operation", "save").put("revision", "");
+        var sources = all.putObject("manifest").put("schemaVersion", 1).putArray("sources");
+        for (var source : SourceManifestStore.listMerged(root, JSON)) sources.add(source.toManifestJson(JSON));
+        assertTrue(sources.size() > expected.size());
+        assertEquals(expected, shownSources(registry.handleCommand(root, all)));
+    }
+
+    @Test
+    public void followsEachSourceToTheClassesItFills() throws Exception {
+        Path root = temp.newFolder("project-usage").toPath().toRealPath();
+        Files.createDirectories(root.resolve("data"));
+        Files.createDirectories(root.resolve(".dyontop/pipelines"));
+        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:" + root.resolve("data/school.duckdb"));
+             Statement st = conn.createStatement()) {
+            st.execute("CREATE TABLE course (id VARCHAR PRIMARY KEY)");
+            st.execute("CREATE TABLE room (id VARCHAR PRIMARY KEY)");
+        }
+        Files.writeString(root.resolve("dyontop.json"), "{\"schemaVersion\":1,\"files\":{\"ontology\":\"model.ttl\","
+                + "\"mapping\":\"read.obda\",\"jdbc\":\"database.properties\",\"facts\":\"facts.nq\"}}");
+        Files.writeString(root.resolve("model.ttl"), "@prefix : <https://example.org/> . @prefix owl: <http://www.w3.org/2002/07/owl#> .\n"
+                + "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n:Course a owl:Class ; rdfs:label \"课程\"@zh . :School a owl:Class .\n");
+        Files.writeString(root.resolve("database.properties"),
+                "jdbc.url=jdbc:duckdb:data/school.duckdb\njdbc.driver=org.duckdb.DuckDBDriver\n");
+        Files.writeString(root.resolve("read.obda"), "[PrefixDeclaration]\n:\t\thttps://example.org/\n\n[MappingDeclaration] @collection [[\n"
+                + "mappingId\tcourses\ntarget\t\t:course/{id} a :Course .\nsource\t\tSELECT id FROM \"main\".\"course\"\n]]\n");
+        Files.writeString(root.resolve("load.sql"), "-- FROM read_csv('data/unused.csv')\nINSERT INTO course SELECT id FROM read_csv('data/courses.csv');\n"
+                + "INSERT INTO room SELECT id FROM read_csv('data/rooms.csv');\nINSERT INTO teacher SELECT 1 FROM read_csv('data/teachers.csv');\n");
+        for (String name : new String[]{"courses", "rooms", "teachers", "unused"}) Files.writeString(root.resolve("data/" + name + ".csv"), "id\n1\n");
+        Files.writeString(root.resolve("data/school.ttl"), "<https://example.org/s1> a <https://example.org/School> ; <https://example.org/name> \"S\" .\n");
+        Files.writeString(root.resolve("data/guide.txt"), "There are 22 courses.\n");
+        Files.writeString(root.resolve("data/draft.csv"), "id\n1\n");
+        Files.writeString(root.resolve("facts.nq"),
+                "<https://example.org/s1> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <https://example.org/School> .\n"
+                        + "<https://example.org/claim> <http://www.w3.org/ns/prov#wasDerivedFrom> <https://example.org/line1> .\n"
+                        + "<https://example.org/line1> <http://purl.org/dc/terms/identifier> \"data/guide.txt#L1\" .\n");
+        DataSourceRegistry registry = DataSourceRegistry.createDefault(temp.newFolder("app-data-usage").toPath());
+        var listed = registry.handleCommand(root, JSON.createObjectNode().put("operation", "list"));
+        Files.writeString(root.resolve(".dyontop/pipelines/clean.pipeline.draft.json"), "{\"schemaVersion\":1,\"id\":\"clean\",\"name\":\"Clean\","
+                + "\"nodes\":[{\"id\":\"src\",\"kind\":\"source\",\"track\":\"sql-relation\",\"label\":\"Draft\",\"config\":{\"sourceId\":\""
+                + findIdByPath(listed, "data/draft.csv") + "\"}},{\"id\":\"rule\",\"kind\":\"rule-transform\",\"track\":\"sql-relation\",\"label\":\"Keep all\","
+                + "\"config\":{\"operator\":\"project-filter\"}},{\"id\":\"out\",\"kind\":\"ontology-output\",\"track\":\"sql-relation\",\"label\":\"Courses\","
+                + "\"config\":{\"track\":\"vkg-lenses\",\"targetClassIri\":\"https://example.org/Course\",\"iriTemplate\":\"https://example.org/course/{id}\"}}],"
+                + "\"edges\":[{\"source\":\"src\",\"target\":\"rule\",\"track\":\"sql-relation\"},{\"source\":\"rule\",\"target\":\"out\",\"track\":\"sql-relation\"}]}");
+
+        var usage = registry.handleCommand(root, JSON.createObjectNode().put("operation", "usage")).path("sources");
+        assertUsage(usage.path("auto-vkg-primary"), "active", "database", "");
+        assertEquals("[\"room\"]", usage.path("auto-vkg-primary").path("unmappedTables").toString());
+        var courses = usage.path(findIdByPath(listed, "data/courses.csv"));
+        // The file was written after the database, so the database may hold older rows.
+        assertUsage(courses, "active", "load", "file-newer");
+        assertEquals("[\"load.sql\",\"course\",\"\"]", JSON.valueToTree(courses.path("paths").path(0).path("steps").findValuesAsText("label")).toString());
+        assertEquals("课程", courses.path("paths").path(0).path("classes").path(0).path("label").asText());
+        assertUsage(usage.path(findIdByPath(listed, "data/rooms.csv")), "pending", "load", "not-mapped");
+        assertUsage(usage.path(findIdByPath(listed, "data/teachers.csv")), "pending", "load", "not-loaded");
+        assertEquals("unused", usage.path(findIdByPath(listed, "data/unused.csv")).path("state").asText());
+        var graph = usage.path(findIdByPath(listed, "data/school.ttl"));
+        assertUsage(graph, "active", "copied", "");
+        assertEquals(1, graph.path("paths").path(0).path("facts").asInt());
+        assertEquals(2, graph.path("paths").path(0).path("total").asInt());
+        assertUsage(usage.path(findIdByPath(listed, "data/guide.txt")), "active", "cited", "");
+        assertUsage(usage.path(findIdByPath(listed, "facts.nq")), "active", "facts", "");
+        assertUsage(usage.path(findIdByPath(listed, "data/draft.csv")), "pending", "pipeline", "pipeline-draft");
+    }
+
+    private static void assertUsage(JsonNode source, String state, String kind, String note) {
+        assertEquals(source.toString(), state, source.path("state").asText());
+        assertEquals(source.toString(), 1, source.path("paths").size());
+        assertEquals(source.toString(), kind, source.path("paths").path(0).path("kind").asText());
+        assertEquals(source.toString(), note, source.path("paths").path(0).path("note").asText());
+    }
+
+    private static java.util.Set<String> shownSources(JsonNode listed) {
+        var shown = new java.util.TreeSet<String>();
+        for (JsonNode source : listed.path("sources")) {
+            assertTrue(shown.add("auto-vkg-primary".equals(source.path("id").asText())
+                    ? "auto-vkg-primary" : source.path("config").path("path").asText()));
+        }
+        return shown;
     }
 
     @Test

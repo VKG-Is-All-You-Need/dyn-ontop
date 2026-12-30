@@ -194,6 +194,33 @@ public class StudioModelerTest {
     }
 
     @Test
+    public void validatesAndPublishesAMappingWhoseIriUsesQueriedColumns() throws Exception {
+        Path data = temp.newFolder("data-columns").toPath().toRealPath();
+        Path project = temp.newFolder("proj-columns").toPath().toRealPath();
+        String ns = "https://example.org/school#";
+        ObjectNode ops = JSON.createObjectNode().put("operation", "apply-ops");
+        var list = ops.putArray("ops");
+        list.addObject().put("op", "UPSERT_CLASS").put("iri", ns + "Course").put("label", "Course");
+        list.addObject().put("op", "UPSERT_CLASS").put("iri", ns + "Department").put("label", "Department");
+        list.addObject().put("op", "UPSERT_OBJECT_PROPERTY").put("iri", ns + "offeredBy").put("label", "offeredBy")
+                .put("domainIri", ns + "Course").put("rangeIri", ns + "Department");
+        ObjectNode mapping = list.addObject().put("op", "UPSERT_MAPPING").put("mappingId", "courses")
+                .put("classIri", ns + "Course").put("subjectTemplate", "https://example.org/course/{term}/{id}")
+                .put("sourceSql", "SELECT id, term, dept_id FROM public.course");
+        mapping.putArray("propertyBindings").addObject().put("propertyIri", ns + "offeredBy").put("column", "")
+                .put("objectProperty", true).put("targetIriTemplate", "https://example.org/department/{dept_id}");
+        ObjectNode scene = ModelerCommandHandler.handleCommand(project, ops, data);
+        JsonNode read = scene.path("mappings").get(0);
+        assertEquals("https://example.org/course/{term}/{id}", read.path("subjectTemplate").asText());
+        assertEquals("https://example.org/department/{dept_id}",
+                read.path("propertyBindings").get(0).path("targetIriTemplate").asText());
+
+        ObjectNode published = ModelerCommandHandler.handleCommand(
+                project, JSON.createObjectNode().put("operation", "publish"), data);
+        assertTrue(published.toString(), published.path("ok").asBoolean());
+    }
+
+    @Test
     public void supportsThreeTopologyCasPublishBaseConflictRestoreDiscardAndActionGuard() throws Exception {
         Path dataDir = temp.newFolder("data-cas").toPath().toRealPath();
 

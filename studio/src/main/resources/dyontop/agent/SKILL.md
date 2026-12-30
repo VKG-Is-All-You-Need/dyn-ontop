@@ -28,6 +28,42 @@ Use its path with `--workspace` for the next command. You can use `tables`
 and `build-vkg` to map a connected database, or `configure` to select a
 primary object and link an existing published Action.
 
+When you add or prepare data files, register each one in `dyontop-sources.json`
+at the project root. Studio lists these entries under Data sources and shows
+`description` as the introduction of the data. Write it yourself after looking
+at the real content: 2-4 plain sentences in the user's language saying what the
+data is, where it comes from, what one row or section stands for, and what to
+watch out for (for example a `?` that marks a missing value). Register
+only data: README files and the files named in `dyontop.json` (ontology, mapping,
+Actions, functions, shapes) describe the project and do not belong here. Keep the
+other entries, and never put passwords in this file.
+
+```json
+{
+  "schemaVersion": 1,
+  "sources": [
+    {
+      "id": "courses-csv",
+      "label": "Courses",
+      "description": "The courses offered each term, exported from the school office. One row is one course in one term.",
+      "category": "structured-file",
+      "adapter": "duckdb-file",
+      "enabled": true,
+      "config": {"path": "data/courses.csv", "format": "csv", "header": true}
+    }
+  ]
+}
+```
+
+Use `structured-file` with `duckdb-file` for CSV, JSON and Parquet, `kg-source`
+with `rdf-file` for RDF, and `unstructured-doc` with `document-text` for PDF,
+Word, Markdown and text.
+
+To take facts from a document in a pipeline, read its sections and submit them with
+the MCP tool `workspace_pipeline_extract`. Quote the text exactly. Accepted facts are
+added to the project and the user can remove wrong ones. Do not write them into the
+facts file yourself; to correct a fact, submit the whole list again.
+
 An MCP session launched with `dyontop agent mcp --import-dir DIR` can use
 `workspace_import_preview`, `workspace_import`, and the available drafting
 tools. Supply a new `save-as` filename for draft tools. The session selects

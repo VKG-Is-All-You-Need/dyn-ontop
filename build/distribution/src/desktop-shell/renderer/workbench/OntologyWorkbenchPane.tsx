@@ -1,4 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { OntologyPublishBar } from '../common/OntologyPublishBar'
+import { useBilingualText } from '../common/use-bilingual-text'
+import { refreshOntologyDrafts, useOntologyDrafts } from '../common/use-ontology-drafts'
+import { appliedMessage, type PipelineApplied } from '../pipeline/pipeline-applied'
 import {
   Columns2,
   Database,
@@ -41,10 +45,10 @@ const MODULE_TABS: readonly {
   zh: string
   icon: React.ComponentType<{ size?: number; className?: string }>
 }[] = [
-  { id: 'sources', en: 'Data Sources', zh: '数据源管理', icon: Database },
-  { id: 'pipeline', en: 'Pipeline & DataWindow', zh: '数据管道与数据窗口', icon: Layers },
-  { id: 'ontology', en: 'Ontology & SPARQL', zh: '动态本体查看与编辑', icon: GitBranch },
-  { id: 'actions', en: 'Actions & Functions', zh: '动作与本体函数', icon: PlayCircle }
+  { id: 'ontology', en: 'Ontology', zh: '本体', icon: GitBranch },
+  { id: 'actions', en: 'Actions and functions', zh: '动作与函数', icon: PlayCircle },
+  { id: 'sources', en: 'Data Sources', zh: '数据源', icon: Database },
+  { id: 'pipeline', en: 'Data preparation', zh: '数据加工', icon: Layers }
 ]
 
 async function requestForProject(
@@ -73,7 +77,7 @@ export function OntologyWorkbenchPane({
   isActive: boolean
 }): React.JSX.Element {
   const chinese = useIntlLocale().startsWith('zh')
-  const t = (en: string, zh: string): string => (chinese ? zh : en)
+  const t = useBilingualText(chinese)
   const route = useOntologyWorkbenchRoute(projectId)
   const projectName = useAppStore((state) => {
     const repo = state.repos.find((entry) => entry.id === projectId)
@@ -84,8 +88,8 @@ export function OntologyWorkbenchPane({
     return suffix || projectId
   })
 
-  const activeModule: OntologyWorkbenchModule = route?.module ?? 'sources'
-  const innerTab: OntologyWorkbenchTab = route?.innerTab ?? 'graph'
+  const activeModule: OntologyWorkbenchModule = route?.module ?? 'ontology'
+  const innerTab: OntologyWorkbenchTab = route?.innerTab ?? 'modeler'
   const [sourceCount, setSourceCount] = useState<number | null>(null)
   const [projectInfo, setProjectInfo] = useState<Result>()
   const [statusMessage, setStatusMessage] = useState('')
@@ -96,9 +100,11 @@ export function OntologyWorkbenchPane({
   const [pipelineRevision, setPipelineRevision] = useState('')
   const [pipelineSynthesized, setPipelineSynthesized] = useState(false)
   const [pipelineHasDraft, setPipelineHasDraft] = useState(false)
+  const [pipelineHasPrevious, setPipelineHasPrevious] = useState(false)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [pipelinePreview, setPipelinePreview] = useState<PipelinePreviewPayload | null>(null)
   const [pipelineBusy, setPipelineBusy] = useState(false)
+  const { drafts, publishedSeq } = useOntologyDrafts(projectId, isActive)
   const [dwBuffer, setDwBuffer] = useState<DataWindowBuffer>('errorReview')
 
   const request = useCallback<Request>(
@@ -106,6 +112,31 @@ export function OntologyWorkbenchPane({
     [projectId]
   )
 
+  // A message belongs to the page it was shown on.
+  useEffect(() => setStatusMessage(''), [activeModule])
+
+  // Read the pages people open next while they look at this one. The service keeps the results until a file changes.
+  useEffect(() => {
+    if (!isActive) return
+    const timer = window.setTimeout(() => {
+      for (const operation of ['modeler-scene', 'actions-scene', 'modeler-catalog', 'source-usage'] as const) {
+        void request(operation)
+      }
+    }, 600)
+    return () => window.clearTimeout(timer)
+  }, [drafts?.revision, isActive, publishedSeq, request])
+
+  const shownPublishRef = useRef(publishedSeq)
+  useEffect(() => {
+    if (shownPublishRef.current === publishedSeq) return
+    shownPublishRef.current = publishedSeq
+    void request('project-config').then((result) => {
+      if (result.ok) setProjectInfo(result)
+    })
+  }, [publishedSeq, request])
+
+  /** The pipeline as it was last read from the project, to notice edits and outside changes. */
+  const shownPipelineRef = useRef('')
   const loadPipelineModule = useCallback(
     async (targetId?: string) => {
       if (typeof window === 'undefined' || !window.dyontop) return
@@ -123,8 +154,11 @@ export function OntologyWorkbenchPane({
         revision?: string
         synthesized?: boolean
         hasDraft?: boolean
+        hasPrevious?: boolean
       }
       if (loaded.ok && loaded.pipeline) {
+        shownPipelineRef.current = JSON.stringify(loaded.pipeline)
+        setPipelineHasPrevious(Boolean(loaded.hasPrevious))
         setPipelineSpec(loaded.pipeline)
         setPipelineRevision(loaded.revision ?? '')
         setPipelineSynthesized(Boolean(loaded.synthesized))
@@ -147,6 +181,27 @@ export function OntologyWorkbenchPane({
     }
   }, [activeModule, isActive, loadPipelineModule, pipelineSpec])
 
+  // An agent can change the pipeline while it is shown. Edits that are not saved yet are never replaced.
+  useEffect(() => {
+    if (!isActive || activeModule !== 'pipeline' || !pipelineSpec || pipelineBusy) return
+    let current = true
+    const check = (): void => {
+      if (document.hidden || JSON.stringify(pipelineSpec) !== shownPipelineRef.current) return
+      void (request('pipeline-load', { pipelineId: pipelineSpec.id }) as unknown as Promise<{ ok: boolean; pipeline?: PipelineSpec; hasDraft?: boolean }>).then((loaded) => {
+        if (!current || !loaded.ok || !loaded.pipeline) return
+        if (JSON.stringify(loaded.pipeline) === shownPipelineRef.current && Boolean(loaded.hasDraft) === pipelineHasDraft) return
+        setPipelinePreview(null)
+        void loadPipelineModule(pipelineSpec.id)
+      })
+    }
+    check()
+    const timer = window.setInterval(check, 5000)
+    return () => {
+      current = false
+      window.clearInterval(timer)
+    }
+  }, [activeModule, isActive, loadPipelineModule, pipelineBusy, pipelineHasDraft, pipelineSpec, request])
+
   const handleSavePipeline = useCallback(
     async (overrideSpec?: PipelineSpec) => {
       const target = overrideSpec ?? pipelineSpec
@@ -166,12 +221,13 @@ export function OntologyWorkbenchPane({
           hasDraft?: boolean
         }
         if (res.ok && res.pipeline) {
+          shownPipelineRef.current = JSON.stringify(res.pipeline)
           setPipelineSpec(res.pipeline)
           setPipelineRevision(res.revision ?? '')
           setPipelineSynthesized(Boolean(res.synthesized))
           setPipelineHasDraft(Boolean(res.hasDraft))
           setStatusMessage(
-            t('Pipeline definition saved to .dyontop/pipelines.', '管道定义已保存至 .dyontop/pipelines。')
+            t('Pipeline definition saved to .dyontop/pipelines.', '已保存。')
           )
         } else {
           setStatusMessage(res.message ?? t('Could not save pipeline.', '保存管道失败。'))
@@ -204,7 +260,7 @@ export function OntologyWorkbenchPane({
           setStatusMessage(
             t(
               `Preview ready: Primary ${res.counts?.primary ?? 0} · Error/Review ${res.counts?.errorReview ?? 0} · Filter ${res.counts?.filtered ?? 0} · Original ${res.counts?.originalShadow ?? 0}`,
-              `预览完成：Primary ${res.counts?.primary ?? 0} · 异常与待审 ${res.counts?.errorReview ?? 0} · 筛除 ${res.counts?.filtered ?? 0} · 原始影子 ${res.counts?.originalShadow ?? 0}`
+              `预览完成：可用 ${res.counts?.primary ?? 0} 行，待检查 ${res.counts?.errorReview ?? 0} 行，已筛掉 ${res.counts?.filtered ?? 0} 行`
             )
           )
         } else {
@@ -217,50 +273,48 @@ export function OntologyWorkbenchPane({
     [pipelineSpec, request, selectedNodeId, t]
   )
 
-  const handleMaterializePipeline = useCallback(async () => {
-    if (!pipelineSpec) return
+  const handleMaterializePipeline = useCallback(async (spec?: PipelineSpec) => {
+    const target = spec ?? pipelineSpec
+    if (!target) return
     setPipelineBusy(true)
     setStatusMessage('')
     try {
       const res = (await request('pipeline-materialize', {
-        pipelineId: pipelineSpec.id,
-        pipeline: pipelineSpec,
+        pipelineId: target.id,
+        pipeline: target,
         updateProjectConfig: true
-      })) as unknown as {
-        ok: boolean
-        message?: string
-        lensesFile?: string
-        lensesBytes?: number
-        factsUpdated?: boolean
-        approvedChoiceCount?: number
-        ontopValidated?: boolean
-      }
+      })) as unknown as PipelineApplied
       if (res.ok) {
+        await refreshOntologyDrafts(projectId)
         const reloaded = await request('project-config')
         if (reloaded.ok) setProjectInfo(reloaded)
         const rePreview = (await request('pipeline-preview', {
-          pipelineId: pipelineSpec.id,
-          pipeline: pipelineSpec,
-          nodeId: selectedNodeId ?? '',
+          pipelineId: target.id,
+          pipeline: target,
+          nodeId: spec ? '' : (selectedNodeId ?? ''),
           limit: 200
         })) as unknown as PipelinePreviewPayload
         if (rePreview.ok) setPipelinePreview(rePreview)
-        const factsNote = res.factsUpdated
-          ? t(` + facts.nq (${res.approvedChoiceCount ?? 0} approved)`, ` + facts.nq（${res.approvedChoiceCount ?? 0} 条已批准）`)
-          : ''
-        setStatusMessage(
-          t(
-            `Compiled ${res.lensesFile ?? 'lenses.json'} (${res.lensesBytes ?? 0} bytes)${factsNote}.`,
-            `已编译并写入 ${res.lensesFile ?? 'lenses.json'}（${res.lensesBytes ?? 0} 字节）${factsNote}。`
-          )
-        )
+        setStatusMessage(appliedMessage(res, t))
       } else {
-        setStatusMessage(res.message ?? t('Could not compile and apply pipeline.', '编译应用失败。'))
+        setStatusMessage(res.message ?? t('Could not compile and apply pipeline.', '应用失败。'))
       }
     } finally {
       setPipelineBusy(false)
     }
-  }, [pipelineSpec, request, t])
+  }, [pipelineSpec, projectId, request, selectedNodeId, t])
+
+  const handleRestorePipeline = useCallback(async () => {
+    if (!pipelineSpec) return
+    const restored = (await request('pipeline-restore', { pipelineId: pipelineSpec.id })) as unknown as { ok: boolean; message?: string; pipeline?: PipelineSpec }
+    if (!restored.ok || !restored.pipeline) {
+      setStatusMessage(restored.message ?? t('Could not go back.', '没能恢复。'))
+      return
+    }
+    setPipelinePreview(null)
+    await loadPipelineModule(pipelineSpec.id)
+    await handleMaterializePipeline(restored.pipeline)
+  }, [handleMaterializePipeline, loadPipelineModule, pipelineSpec, request, t])
 
   const handleSaveOverride = useCallback(
     async (args: {
@@ -288,7 +342,7 @@ export function OntologyWorkbenchPane({
           overridesRevision: pipelinePreview.overridesRevision ?? ''
         })) as unknown as { ok: boolean; message?: string; overridesRevision?: string }
         if (!ovRes.ok) {
-          setStatusMessage(ovRes.message ?? t('Could not save override.', '保存覆写失败。'))
+          setStatusMessage(ovRes.message ?? t('Could not save override.', '保存失败。'))
           return
         }
         const reRun = (await request('pipeline-preview', {
@@ -303,7 +357,7 @@ export function OntologyWorkbenchPane({
             args.decision === 'PATCH_AND_ACCEPT'
               ? t(
                   `Override persisted and re-validated. Primary: ${reRun.counts?.primary ?? 0}, Error/Review: ${reRun.counts?.errorReview ?? 0}.`,
-                  `已持久化行级覆写并重验。Primary: ${reRun.counts?.primary ?? 0}，异常与待审: ${reRun.counts?.errorReview ?? 0}。`
+                  `已保存修改。可用 ${reRun.counts?.primary ?? 0} 行，待检查 ${reRun.counts?.errorReview ?? 0} 行。`
                 )
               : args.decision === 'REJECT_ROW'
                 ? t('Row marked as rejected in Filter buffer.', '已将该行标记为驳回并移入筛除区。')
@@ -345,21 +399,21 @@ export function OntologyWorkbenchPane({
           setStatusMessage(
             t(
               'Context capsule copied to clipboard (open a chat tab to paste).',
-              '上下文胶囊已复制到剪贴板（请在右侧或新建聊天中粘贴）。'
+              '内容已复制，请粘贴到聊天里。'
             )
           )
         } else if (result.mode === 'reused-split') {
           setStatusMessage(
             t(
               'Context capsule inserted into side-by-side Agent draft.',
-              '已将上下文胶囊填入右侧协同副驾输入框（未自动发送）。'
+              '已填到右侧聊天的输入框，检查后再发送。'
             )
           )
         } else {
           setStatusMessage(
             t(
               'Opened side-by-side Agent pane with context capsule draft.',
-              '已在右侧并排打开 AI 协同副驾并填入上下文胶囊草稿。'
+              '已在右侧打开聊天并填好内容，检查后再发送。'
             )
           )
         }
@@ -402,9 +456,6 @@ export function OntologyWorkbenchPane({
         <div className="flex min-w-0 items-center gap-2">
           <img src={studioIcon} alt="" aria-hidden className="size-5 shrink-0" />
           <h2 className="truncate text-sm font-semibold">{projectName}</h2>
-          <span className="hidden rounded border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">
-            dyontop.json{projectInfo?.config?.files?.lenses ? ' + lenses.json' : ''}
-          </span>
         </div>
 
         <nav
@@ -428,8 +479,11 @@ export function OntologyWorkbenchPane({
               >
                 <Icon size={13} aria-hidden />
                 <span>{t(en, zh)}</span>
-                {id === 'sources' && sourceCount !== null ? (
-                  <span className="rounded bg-muted px-1 text-[10px] tabular-nums text-muted-foreground">
+                {(id === 'ontology' && drafts?.ontology) || (id === 'actions' && drafts?.actionsDraft) ? (
+                  <span className="size-1.5 rounded-full bg-amber-500" title={t('Has unpublished changes', '有未发布的修改')} />
+                ) : null}
+                {id === 'sources' && sourceCount ? (
+                  <span className="rounded bg-muted px-1 text-xs tabular-nums text-muted-foreground">
                     {sourceCount}
                   </span>
                 ) : null}
@@ -449,15 +503,27 @@ export function OntologyWorkbenchPane({
             onClick={() => void handleOpenSplitAgent()}
           >
             <Columns2 size={14} />
-            {t('Split with AI Agent', '并排打开 AI 协同副驾')}
+            {t('Split with AI Agent', '并排打开聊天')}
           </Button>
         </div>
       </header>
+      <OntologyPublishBar
+        projectId={projectId}
+        projectName={projectName}
+        visible={isActive}
+        className="rounded-none border-x-0 border-t-0 px-4"
+        onAskAgent={(prompt) =>
+          void sendCapsule(
+            { projectId, projectName, module: activeModule, kind: 'project', label: projectName, summary: {} },
+            prompt
+          )
+        }
+      />
       {statusMessage ? (
         <div
           role="status"
           data-workbench-capsule-status=""
-          className="border-b border-border bg-muted/40 px-4 py-1.5 text-[11px] text-muted-foreground"
+          className="border-b border-border bg-muted/40 px-4 py-1.5 text-xs text-muted-foreground"
         >
           {statusMessage}
         </div>
@@ -472,6 +538,15 @@ export function OntologyWorkbenchPane({
             chinese={chinese}
             onSendCapsule={sendCapsule}
             onCountChanged={setSourceCount}
+            onOpenPipeline={(pipelineId, nodeId) => {
+              setPipelinePreview(null)
+              void loadPipelineModule(pipelineId).then(() => {
+                if (nodeId) setSelectedNodeId(nodeId)
+                setOntologyWorkbenchRoute(projectId, { module: 'pipeline' })
+              })
+            }}
+            onShowOntology={(focusClass) => setOntologyWorkbenchRoute(projectId, { module: 'ontology', innerTab: 'modeler', focusClass })}
+            onShowObjects={() => setOntologyWorkbenchRoute(projectId, { module: 'ontology', innerTab: 'graph' })}
           />
         ) : null}
 
@@ -487,6 +562,8 @@ export function OntologyWorkbenchPane({
               revision={pipelineRevision}
               synthesized={pipelineSynthesized}
               hasDraft={pipelineHasDraft}
+              hasPrevious={pipelineHasPrevious}
+              onRestorePrevious={handleRestorePipeline}
               selectedNodeId={selectedNodeId}
               preview={pipelinePreview}
               busy={pipelineBusy}
@@ -510,12 +587,14 @@ export function OntologyWorkbenchPane({
               onSavePipeline={handleSavePipeline}
               onRunPreview={handleRunPipelinePreview}
               onMaterialize={handleMaterializePipeline}
-              onDraftAccepted={(loaded, nextRev) => {
+              onDraftAccepted={(loaded, nextRev, apply) => {
+                shownPipelineRef.current = JSON.stringify(loaded)
                 setPipelineSpec(loaded)
                 setPipelineRevision(nextRev)
+                setPipelines((prev) => prev.map((item) => item.id === loaded.id ? { ...item, name: loaded.name } : item))
                 setPipelineSynthesized(false)
                 setPipelineHasDraft(false)
-                void handleRunPipelinePreview()
+                void (apply ? handleMaterializePipeline(loaded) : handleRunPipelinePreview())
               }}
               onSendCapsule={sendCapsule}
               onImported={(res) => {
@@ -561,11 +640,6 @@ export function OntologyWorkbenchPane({
             onConfigure={() =>
               setOntologyWorkbenchRoute(projectId, { module: 'ontology', innerTab: 'config' })
             }
-            onPublished={() => {
-              void request('project-config').then((result) => {
-                if (result.ok) setProjectInfo(result)
-              })
-            }}
           />
         ) : null}
       </div>

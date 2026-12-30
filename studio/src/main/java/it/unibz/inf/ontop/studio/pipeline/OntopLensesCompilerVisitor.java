@@ -402,7 +402,7 @@ public final class OntopLensesCompilerVisitor {
             if (!arr.isArray()) continue;
             for (JsonNode item : arr) {
                 String col = item.path("column").asText("").trim();
-                String dt = item.path("datatype").asText("").trim();
+                String dt = PipelineSpec.datatype(item);
                 if (!col.isEmpty() && !dt.isEmpty()) {
                     map.put(col, dt);
                 }
@@ -654,7 +654,7 @@ public final class OntopLensesCompilerVisitor {
                     extractTemplateVars(objTpl, cols);
                     target.append(" ; <").append(propIri).append("> <").append(objTpl).append(">");
                 } else {
-                    String dt = pm.path("datatype").asText("").trim();
+                    String dt = PipelineSpec.datatype(pm);
                     target.append(" ; <").append(propIri).append("> {").append(col).append("}");
                     if (!dt.isEmpty()) {
                         target.append("^^<").append(dt).append(">");
@@ -713,8 +713,8 @@ public final class OntopLensesCompilerVisitor {
             if (rule.has("minCount") && rule.path("minCount").isIntegralNumber()) {
                 out.append(" ;\n    sh:minCount ").append(rule.path("minCount").asInt());
             }
-            if (!rule.path("datatype").asText("").isBlank()) {
-                out.append(" ;\n    sh:datatype <").append(rule.path("datatype").asText().trim()).append(">");
+            if (!PipelineSpec.datatype(rule).isEmpty()) {
+                out.append(" ;\n    sh:datatype <").append(PipelineSpec.datatype(rule)).append(">");
             }
             if (rule.has("minInclusive") && rule.path("minInclusive").isNumber()) {
                 out.append(" ;\n    sh:minInclusive ").append(rule.path("minInclusive").asText());

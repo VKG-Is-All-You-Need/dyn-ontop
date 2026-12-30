@@ -198,7 +198,7 @@ public final class SemanticDataWindowSession {
                                 root, mapper, columnsArr, qualityArr,
                                 primaryArr, errorArr, filteredArr, originalArr, nodeStats,
                                 activeNode != null && "sql-relation".equals(activeNode.track),
-                                availableColumns, warnArr);
+                                availableColumns, warnArr, null);
                         if (!bufSqlErr.isEmpty()) {
                             sqlError = bufSqlErr;
                         }
@@ -314,6 +314,17 @@ public final class SemanticDataWindowSession {
         }
     }
 
+    /** Collects the rows a preview would hold back for review, by their row number in the source table. */
+    static String rowsWithProblems(Connection conn, PipelineSpec spec, PipelineSpec.PipelineNode output,
+                                   Map<String, List<String>> tables, Set<String> read,
+                                   OverrideStore.LoadedOverrides overrides, int limit, Path projectRoot,
+                                   ObjectMapper mapper, Set<Long> problems) throws Exception {
+        ArrayNode unused = mapper.createArrayNode();
+        return populateSqlBuffers(conn, spec, output, tables, read, overrides, limit, projectRoot, mapper,
+                unused, unused, unused, unused, unused, unused, mapper.createObjectNode(), false,
+                new ArrayList<>(), unused, problems);
+    }
+
     private static String populateSqlBuffers(Connection conn,
                                              PipelineSpec spec,
                                              PipelineSpec.PipelineNode focusNode,
@@ -332,7 +343,8 @@ public final class SemanticDataWindowSession {
                                              ObjectNode nodeStats,
                                              boolean emitToMainBuffers,
                                              List<String> availableColumnsOut,
-                                             ArrayNode warnArr) throws Exception {
+                                             ArrayNode warnArr,
+                                             Set<Long> problemRows) throws Exception {
         // Resolve the effective base table + ordered filter chain + output SHACL rules for focusNode.
         PipelineSpec.PipelineNode sourceNode = findUpstreamSource(spec, focusNode);
         if (sourceNode == null || !baseRelByNode.containsKey(sourceNode.id)
@@ -414,7 +426,7 @@ public final class SemanticDataWindowSession {
         String passExpr = combinedFilter.isEmpty()
                 ? "1"
                 : "CASE WHEN (" + combinedFilter + ") THEN 1 ELSE 0 END";
-        String querySql = "SELECT *, " + passExpr + " AS \"__dy_pass\" FROM " + quotedTable + orderSql + " LIMIT " + limit;
+        String querySql = "SELECT *, rowid AS \"__dy_row\", " + passExpr + " AS \"__dy_pass\" FROM " + quotedTable + orderSql + " LIMIT " + limit;
 
         List<RowState> rawRows = new ArrayList<>();
         try (Statement st = conn.createStatement()) {
@@ -426,9 +438,14 @@ public final class SemanticDataWindowSession {
                     idx++;
                     Map<String, String> cells = new LinkedHashMap<>();
                     int passFlag = 1;
+                    long rowNumber = -1;
                     for (int i = 1; i <= md.getColumnCount(); i++) {
                         String colName = md.getColumnLabel(i);
                         Object obj = rs.getObject(i);
+                        if ("__dy_row".equals(colName)) {
+                            rowNumber = ((Number) obj).longValue();
+                            continue;
+                        }
                         if ("__dy_pass".equals(colName)) {
                             passFlag = (obj instanceof Number) ? ((Number) obj).intValue() : 0;
                             continue;
@@ -456,7 +473,7 @@ public final class SemanticDataWindowSession {
                     String keyDisplay = keyParts.isEmpty() ? ("row#" + idx) : String.join(" | ", keyParts);
                     String anchorKey = "sha256:" + sha256Hex(spec.id + "\n" + sourceNode.id + "\n" + keyDisplay);
                     String baseHash = sha256Hex(mapper.writeValueAsString(cells));
-                    rawRows.add(new RowState(anchorKey, keyDisplay, baseHash, keyMap, cells, passFlag == 1));
+                    rawRows.add(new RowState(anchorKey, keyDisplay, baseHash, keyMap, cells, passFlag == 1, rowNumber));
                 }
             }
         } catch (SQLException e) {
@@ -566,6 +583,7 @@ public final class SemanticDataWindowSession {
             }
             if (!diags.isEmpty()) {
                 errorCount++;
+                if (problemRows != null) problemRows.add(row.rowNumber);
                 row.reasonCode = diags.get(0).code;
                 row.diagnosticMessage = diags.get(0).message;
                 for (Diagnostic d : diags) {
@@ -670,8 +688,8 @@ public final class SemanticDataWindowSession {
                 if (!c.isEmpty() && !p.isEmpty()) {
                     colToProp.put(c, p);
                     propToCol.put(p, c);
-                    if (!pm.path("datatype").asText("").isBlank()) {
-                        colToDt.put(c, pm.path("datatype").asText().trim());
+                    if (!PipelineSpec.datatype(pm).isEmpty()) {
+                        colToDt.put(c, PipelineSpec.datatype(pm));
                     }
                 }
             }
@@ -701,7 +719,7 @@ public final class SemanticDataWindowSession {
                 if (rule.has("minCount") && rule.path("minCount").isIntegralNumber()) {
                     shapesTtl.append(" ;\n    sh:minCount ").append(rule.path("minCount").asInt());
                 }
-                String dt = rule.path("datatype").asText("").trim();
+                String dt = PipelineSpec.datatype(rule);
                 if (!dt.isEmpty()) {
                     shapesTtl.append(" ;\n    sh:datatype <").append(dt).append(">");
                     if (!col.isEmpty()) colToDt.put(col, dt);
@@ -884,7 +902,7 @@ public final class SemanticDataWindowSession {
         return ttl.toString();
     }
 
-    private static Set<String> materializeBaseTables(Connection duckConn,
+    static Set<String> materializeBaseTables(Connection duckConn,
                                                      Path projectRoot,
                                                      Path dataDir,
                                                      Map<String, SourceDescriptor> sqlSourceByNode,
@@ -1086,7 +1104,7 @@ public final class SemanticDataWindowSession {
         return null;
     }
 
-    private static PipelineSpec.PipelineNode findUpstreamSource(PipelineSpec spec, PipelineSpec.PipelineNode node) {
+    static PipelineSpec.PipelineNode findUpstreamSource(PipelineSpec spec, PipelineSpec.PipelineNode node) {
         if ("source".equals(node.kind)) return node;
         for (PipelineSpec.PipelineNode in : spec.incomingNodes(node.id)) {
             if ("sql-relation".equals(in.track)) {
@@ -1159,7 +1177,7 @@ public final class SemanticDataWindowSession {
         return Hashing.sha256().hashString(text, StandardCharsets.UTF_8).toString();
     }
 
-    private static void deleteRecursively(Path root) {
+    static void deleteRecursively(Path root) {
         if (root == null || !Files.exists(root)) return;
         try {
             List<Path> all = new ArrayList<>();
@@ -1200,13 +1218,14 @@ public final class SemanticDataWindowSession {
         final Map<String, String> originalCells;
         final Map<String, String> currentCells;
         final boolean passedFilter;
+        final long rowNumber;
         String status = "NotModified";
         String overrideState = "NONE";
         String reasonCode = "";
         String diagnosticMessage = "";
 
         RowState(String anchorKey, String keyDisplay, String baseValueHash,
-                 Map<String, String> keyValues, Map<String, String> cells, boolean passedFilter) {
+                 Map<String, String> keyValues, Map<String, String> cells, boolean passedFilter, long rowNumber) {
             this.anchorKey = anchorKey;
             this.keyDisplay = keyDisplay;
             this.baseValueHash = baseValueHash;
@@ -1214,6 +1233,7 @@ public final class SemanticDataWindowSession {
             this.originalCells = new LinkedHashMap<>(cells);
             this.currentCells = new LinkedHashMap<>(cells);
             this.passedFilter = passedFilter;
+            this.rowNumber = rowNumber;
         }
     }
 }

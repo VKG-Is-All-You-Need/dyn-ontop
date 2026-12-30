@@ -40,6 +40,15 @@ export function ontologyWorkbenchEntityId(projectId: string): string {
   return `${ONTOLOGY_WORKBENCH_ENTITY_PREFIX}${projectId}`
 }
 
+/** The project home shares the workbench tab type, so it is saved and restored the same way. */
+export const ONTOLOGY_HOME_ENTITY_PREFIX = 'dyontop-home:'
+
+export function projectIdFromHomeEntityId(entityId: string): string | null {
+  return entityId.startsWith(ONTOLOGY_HOME_ENTITY_PREFIX)
+    ? entityId.slice(ONTOLOGY_HOME_ENTITY_PREFIX.length).trim() || null
+    : null
+}
+
 export function projectIdFromWorkbenchEntityId(entityId: string): string | null {
   if (!entityId.startsWith(ONTOLOGY_WORKBENCH_ENTITY_PREFIX)) {
     return null
@@ -51,6 +60,8 @@ export function projectIdFromWorkbenchEntityId(entityId: string): string | null 
 export type OntologyWorkbenchRoute = {
   module: OntologyWorkbenchModule
   innerTab: OntologyWorkbenchTab
+  /** The class to select when this opens the model. */
+  focusClass?: string
   seq: number
 }
 
@@ -86,17 +97,17 @@ export function mapLegacyTabToModule(tab: OntologyWorkbenchTab | null | undefine
   if (tab === 'graph') {
     return { module: 'ontology', innerTab: 'graph' }
   }
-  return { module: 'sources', innerTab: 'graph' }
+  return { module: 'ontology', innerTab: 'modeler' }
 }
 
 export function setOntologyWorkbenchRoute(
   projectId: string,
-  next: { module?: OntologyWorkbenchModule; innerTab?: OntologyWorkbenchTab }
+  next: { module?: OntologyWorkbenchModule; innerTab?: OntologyWorkbenchTab; focusClass?: string }
 ): void {
   const prev = routeByProject.get(projectId)
-  const module = next.module ?? prev?.module ?? 'sources'
-  const innerTab = next.innerTab ?? prev?.innerTab ?? 'graph'
-  routeByProject.set(projectId, { module, innerTab, seq: ++routeSeq })
+  const module = next.module ?? prev?.module ?? 'ontology'
+  const innerTab = next.innerTab ?? prev?.innerTab ?? 'modeler'
+  routeByProject.set(projectId, { module, innerTab, focusClass: next.focusClass, seq: ++routeSeq })
   emitRouteChange()
 }
 
@@ -243,7 +254,8 @@ export function openOntologyWorkbench(args: {
       ? { module: args.module, innerTab: args.initialTab ?? 'graph' }
       : args.initialTab
         ? mapLegacyTabToModule(args.initialTab)
-        : { module: 'sources' as const, innerTab: 'graph' as const }
+        : // Return to the page that was open; a first visit starts with the model, which every project has.
+          (routeByProject.get(args.projectId) ?? mapLegacyTabToModule(null))
   setOntologyWorkbenchRoute(args.projectId, route)
 
   const state = useAppStore.getState()
@@ -257,12 +269,45 @@ export function openOntologyWorkbench(args: {
     state.setActiveWorktree(worktreeId, wt?.hostId)
   }
 
+  const chinese =
+    typeof document !== 'undefined' && document.documentElement.lang.toLowerCase().startsWith('zh')
+  const opened = openProjectTab({
+    worktreeId,
+    entityId: ontologyWorkbenchEntityId(args.projectId),
+    label: `${args.projectName} · ${chinese ? '动态本体' : 'Dynamic ontology'}`
+  })
+  if (!opened) {
+    openOntologyModal(args)
+  }
+}
+
+/** Show the project home, pinned ahead of the workspace's other tabs. */
+export function openOntologyHome(args: { projectId: string; worktreeId: string }): void {
+  if (typeof window === 'undefined' || !window.dyontop) {
+    return
+  }
+  const chinese = document.documentElement.lang.toLowerCase().startsWith('zh')
+  openProjectTab({
+    worktreeId: args.worktreeId,
+    entityId: `${ONTOLOGY_HOME_ENTITY_PREFIX}${args.projectId}`,
+    label: chinese ? '首页' : 'Home',
+    onCreated: (tabId) => useAppStore.getState().pinTab(tabId, { recordInteraction: false })
+  })
+}
+
+/** Surface this entity's tab, creating it on first use. False when the workspace has no tab group. */
+function openProjectTab(args: {
+  worktreeId: string
+  entityId: string
+  label: string
+  onCreated?: (tabId: string) => void
+}): boolean {
+  const { worktreeId, entityId, label } = args
   const nextState = useAppStore.getState()
-  const entityId = ontologyWorkbenchEntityId(args.projectId)
   const existing = findExistingWorkbenchTab(nextState, worktreeId, entityId)
   if (existing) {
     surfaceWorkbenchTab(worktreeId, existing.id)
-    return
+    return true
   }
 
   const groupId =
@@ -270,13 +315,9 @@ export function openOntologyWorkbench(args: {
     nextState.groupsByWorktree[worktreeId]?.[0]?.id ??
     nextState.ensureWorktreeRootGroup(worktreeId)
   if (!groupId) {
-    openOntologyModal(args)
-    return
+    return false
   }
 
-  const chinese =
-    typeof document !== 'undefined' && document.documentElement.lang.toLowerCase().startsWith('zh')
-  const label = `${args.projectName} · ${chinese ? '动态本体' : 'Dynamic ontology'}`
   const tabId = createBrowserUuid()
 
   const drawHere = (proposedId = tabId): string | null => {
@@ -296,6 +337,7 @@ export function openOntologyWorkbench(args: {
       ...(wt?.hostId ? { executionHostId: wt.hostId } : {})
     })
     surfaceWorkbenchTab(worktreeId, proposedId)
+    args.onCreated?.(proposedId)
     return proposedId
   }
 
@@ -312,12 +354,14 @@ export function openOntologyWorkbench(args: {
     facts: { label },
     shown: (shownId) => {
       surfaceWorkbenchTab(worktreeId, shownId)
+      args.onCreated?.(shownId)
     },
     drawHere: () => drawHere(tabId)
   })
   if (!sent) {
     drawHere(tabId)
   }
+  return true
 }
 
 export type HostScopedProject = {
@@ -367,34 +411,52 @@ export function useActiveOntologyProject(enabled: boolean): ActiveOntologyProjec
       }
       const ownerWorktreeId = selectRightSidebarOwnerWorktreeId(state) ?? state.activeWorktreeId
       const worktree = ownerWorktreeId ? state.getKnownWorktreeById(ownerWorktreeId) : undefined
-      const repoId = worktree?.repoId ?? state.activeRepoId
-      const repo = repoId
-        ? selectRepoByIdForActiveWorkspace(
-            {
-              repos: state.repos,
-              activeRepoId: state.activeRepoId,
-              activeWorkspaceExecutionHostId: state.activeWorkspaceExecutionHostId
-            },
-            repoId
-          )
-        : undefined
-      const allowedRepo = resolveLocalOrActiveWebProject(repo)
-      if (allowedRepo) {
-        return { projectId: allowedRepo.id, projectName: allowedRepo.displayName }
-      }
-      const groupId = projectGroupIdFromRepoId(repoId)
-      const group = groupId
-        ? state.projectGroups.find((candidate) => candidate.id === groupId)
-        : undefined
-      if (group && group.parentPath) {
-        const allowedGroup = resolveLocalOrActiveWebProject(group)
-        if (allowedGroup) {
-          return { projectId: allowedGroup.id, projectName: allowedGroup.name }
-        }
-      }
-      return null
+      return selectOntologyProject(state, worktree?.repoId ?? state.activeRepoId)
     })
   )
+}
+
+/** The project a workspace belongs to; null for scratch and bot workspaces, which have no ontology. */
+export function useOntologyProjectForWorktree(worktreeId: string): ActiveOntologyProject | null {
+  return useAppStore(
+    useShallow((state) => {
+      if (typeof window === 'undefined' || !window.dyontop) {
+        return null
+      }
+      return selectOntologyProject(state, state.getKnownWorktreeById(worktreeId)?.repoId ?? null)
+    })
+  )
+}
+
+function selectOntologyProject(
+  state: ReturnType<typeof useAppStore.getState>,
+  repoId: string | null
+): ActiveOntologyProject | null {
+  const repo = repoId
+    ? selectRepoByIdForActiveWorkspace(
+        {
+          repos: state.repos,
+          activeRepoId: state.activeRepoId,
+          activeWorkspaceExecutionHostId: state.activeWorkspaceExecutionHostId
+        },
+        repoId
+      )
+    : undefined
+  const allowedRepo = resolveLocalOrActiveWebProject(repo)
+  if (allowedRepo) {
+    return { projectId: allowedRepo.id, projectName: allowedRepo.displayName }
+  }
+  const groupId = projectGroupIdFromRepoId(repoId)
+  const group = groupId
+    ? state.projectGroups.find((candidate) => candidate.id === groupId)
+    : undefined
+  if (group && group.parentPath) {
+    const allowedGroup = resolveLocalOrActiveWebProject(group)
+    if (allowedGroup) {
+      return { projectId: allowedGroup.id, projectName: allowedGroup.name }
+    }
+  }
+  return null
 }
 
 export async function copyTextWithFallback(text: string): Promise<boolean> {

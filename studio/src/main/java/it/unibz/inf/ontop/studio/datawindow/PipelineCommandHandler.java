@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import it.unibz.inf.ontop.studio.StudioSourceSupport;
 import it.unibz.inf.ontop.studio.StudioToolValidationException;
 import it.unibz.inf.ontop.studio.pipeline.OntopLensesCompilerVisitor;
+import it.unibz.inf.ontop.studio.pipeline.ExtractionStore;
+import it.unibz.inf.ontop.studio.pipeline.ReviewMode;
 import it.unibz.inf.ontop.studio.pipeline.PipelineSpec;
 import it.unibz.inf.ontop.studio.pipeline.PipelineStore;
 import it.unibz.inf.ontop.studio.pipeline.ProvenanceMaterializerVisitor;
@@ -110,12 +112,76 @@ public final class PipelineCommandHandler {
                 String saveAs = request.path("save-as").asText(request.path("saveAs").asText(""));
                 return propose(root, pipelineId, proposal, saveAs, effectiveData);
             }
+            case "extraction":
+                return extraction(root, extractionSpec(root, pipelineId, mapper), mapper);
+            case "extract": {
+                PipelineSpec spec = extractionSpec(root, pipelineId, mapper);
+                ExtractionStore.find(root, spec, effectiveData, true, mapper);
+                if (ReviewMode.automatic(root)) addFacts(root, spec, effectiveData, mapper);
+                return extraction(root, spec, mapper);
+            }
+            case "extraction-remove": {
+                PipelineSpec spec = extractionSpec(root, pipelineId, mapper);
+                String choiceId = request.path("choiceId").asText("");
+                if (choiceId.isBlank()) throw new IllegalArgumentException("Choose a fact to remove.");
+                for (JsonNode removed : ExtractionStore.withdraw(root, spec, choiceId, mapper)) {
+                    // Remember it, so that the same fact is not added again next time.
+                    OverrideStore.upsert(root, spec.id, new OverrideStore.OverrideEntry(
+                            SemanticDataWindowSession.docChoiceAnchorKey(spec.id, removed.path("choiceId").asText(), removed.path("sectionIri").asText("")),
+                            "human-review", removed.path("item").asText(), Map.of(), Map.of(), Map.of(), "REJECT_ROW", Instant.now().toString()),
+                            OverrideStore.load(root, spec.id, mapper).revision, mapper);
+                }
+                return extraction(root, spec, mapper);
+            }
             case "materialize": {
                 return materialize(root, pipelineId, request, effectiveData, mapper);
             }
             default:
                 throw new IllegalArgumentException("Unknown project-pipeline operation: " + op);
         }
+    }
+
+    /** Facts found in the documents of a pipeline with the user's decisions about them. */
+    public static ObjectNode extraction(Path root, PipelineSpec spec, ObjectMapper mapper) throws Exception {
+        OverrideStore.LoadedOverrides overrides = OverrideStore.load(root, spec.id, mapper);
+        Map<String, String> decisions = new LinkedHashMap<>();
+        overrides.byAnchor.forEach((key, entry) -> decisions.put(key, entry.decision));
+        return ExtractionStore.status(root, spec, decisions, choice -> SemanticDataWindowSession.docChoiceAnchorKey(
+                spec.id, choice.path("choiceId").asText(""), choice.path("sectionIri").asText("")), mapper)
+                .put("overridesRevision", overrides.revision);
+    }
+
+    /** Keeps facts an agent found in the documents of a pipeline, for the user to review. */
+    public static ObjectNode submitExtraction(Path projectRoot, String pipelineId, JsonNode found, Path dataDir) throws Exception {
+        Path root = StudioSourceSupport.projectRoot(projectRoot);
+        ObjectMapper mapper = StudioSourceSupport.json();
+        PipelineSpec spec = extractionSpec(root, pipelineId, mapper);
+        Path effectiveData = dataDir == null ? StudioSourceSupport.defaultDataDirectory() : dataDir;
+        ObjectNode out = ExtractionStore.submit(root, spec, found, effectiveData, mapper);
+        if (!out.path("ok").asBoolean()) return out;
+        if (out.path("accepted").asInt() == 0) return out.put("nextStep", "Tell the user why nothing was found.");
+        if (!ReviewMode.automatic(root)) {
+            return out.put("nextStep", "Tell the user to review them in Studio: Data sources, open the document, click the Review step. Nothing is added before that.");
+        }
+        out.put("added", addFacts(root, spec, effectiveData, mapper));
+        return out.put("nextStep", "The facts are in the project now. Tell the user in one sentence what was added, and that wrong ones can be removed under Data sources, on the Extract step of the document.");
+    }
+
+    /** Adds every found fact the user has not turned down. */
+    private static int addFacts(Path root, PipelineSpec spec, Path dataDir, ObjectMapper mapper) throws Exception {
+        ObjectNode request = mapper.createObjectNode().put("scope", "facts");
+        request.set("pipeline", spec.toJson(mapper));
+        return materialize(root, spec.id, request, dataDir, mapper).path("approvedChoiceCount").asInt();
+    }
+
+    /** The saved pipeline, or its draft when the user has not accepted one yet. */
+    private static PipelineSpec extractionSpec(Path root, String pipelineId, ObjectMapper mapper) throws Exception {
+        Path draft = PipelineStore.draftPath(root, pipelineId);
+        if (!java.nio.file.Files.isRegularFile(PipelineStore.pipelinePath(root, pipelineId), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                && java.nio.file.Files.isRegularFile(draft, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            return PipelineSpec.fromJson(mapper.readTree(StudioSourceSupport.readProjectBytes(draft, PipelineSpec.MAX_BYTES)), mapper);
+        }
+        return PipelineStore.load(root, pipelineId, mapper).spec;
     }
 
     public static ObjectNode list(Path projectRoot, ObjectMapper mapper) throws Exception {
@@ -258,6 +324,30 @@ public final class PipelineCommandHandler {
             out.set("warnings", afterPreview.get("warnings").deepCopy());
         }
         return out;
+    }
+
+    /** What an agent does with a pipeline: stage it, and unless the project asks for a review first, use and apply it. */
+    public static ObjectNode proposeAndApply(Path projectRoot, String pipelineId, JsonNode proposal, String saveAs, Path dataDir) throws Exception {
+        ObjectNode out = propose(projectRoot, pipelineId, proposal, saveAs, dataDir);
+        Path root = StudioSourceSupport.projectRoot(projectRoot);
+        if (!out.path("ok").asBoolean()) return out;
+        if (!ReviewMode.automatic(root)) {
+            return out.put("nextStep", "Tell the user to open Data processing in Studio and click Use and apply.");
+        }
+        ObjectMapper mapper = StudioSourceSupport.json();
+        PipelineStore.LoadedPipeline adopted = PipelineStore.adoptDraft(root, out.path("pipelineId").asText(), out.path("draftFile").asText(), mapper);
+        out.remove("draftFile");
+        ObjectNode applied = materialize(root, adopted.spec.id, mapper.createObjectNode(),
+                dataDir == null ? StudioSourceSupport.defaultDataDirectory() : dataDir, mapper);
+        JsonNode connection = applied.path("connection");
+        out.put("adopted", true).put("factsAdded", applied.path("approvedChoiceCount").asInt());
+        if (connection.isObject()) out.set("connection", connection);
+        boolean refused = connection.isObject() && !connection.path("connected").asBoolean();
+        return out.put("nextStep", refused
+                ? "The table was not connected; see connection.reason. Correct the pipeline and propose it again, or explain to the user what they have to do."
+                : connection.path("waitsForPublish").asBoolean()
+                ? "The rows are loaded and the mapping is staged. Tell the user to click Publish (一键发布) to make it take effect."
+                : "The pipeline is in use. Nothing else has to be confirmed.");
     }
 
     private static ObjectNode normalizeFullProposal(PipelineSpec baseline,
@@ -546,17 +636,44 @@ public final class PipelineCommandHandler {
         ObjectNode preview = SemanticDataWindowSession.preview(
                 root, loaded.spec, "", overrides, SemanticDataWindowSession.DEFAULT_LIMIT, dataDir, mapper);
 
-        String lensesRel = request.path("lensesPath").asText("lenses.json");
-        String factsRel = request.path("factsPath").asText("facts.nq");
+        // Files the project already uses are the default, so that applying does not leave them behind.
+        JsonNode bound = StudioSourceSupport.readProjectOntologyStatus(root).path("config").path("files");
+        String lensesRel = request.path("lensesPath").asText(bound.path("lenses").asText("lenses.json"));
+        String factsRel = request.path("factsPath").asText(bound.path("facts").asText("facts.nq"));
         String shapesRel = request.path("shapesPath").asText("shapes.ttl");
-        String lensesContent = preview.path("lensesText").asText("");
         String shapesContent = preview.path("shapesTurtle").asText("");
+        // The project's own shapes are edited on the model page, never replaced by generated ones.
+        if (shapesRel.equals(bound.path("shapes").asText(""))) shapesContent = "";
+
+        boolean updateManifest = request.path("updateProjectConfig").asBoolean(true);
+        // Reviewed facts can be added on their own, without loading the tables of the same pipeline.
+        boolean factsOnly = "facts".equals(request.path("scope").asText(""));
+        PipelineConnector connector = null;
+        ObjectNode connection = null;
+        if (updateManifest && !factsOnly) {
+            try {
+                connector = PipelineConnector.prepare(root, loaded.spec, overrides, dataDir, mapper);
+                if (connector != null) {
+                    connector.loadTables();
+                    connector.useDatabase();
+                }
+            } catch (PipelineConnector.NotConnected e) {
+                connector = null;
+                connection = mapper.createObjectNode().put("connected", false).put("reason", e.reason).put("detail", e.getMessage());
+            }
+        }
 
         Path lensesTarget = StudioSourceSupport.projectLocalFile(root, lensesRel);
-        StudioSourceSupport.atomicWriteUtf8(lensesTarget, lensesContent);
+        String existingLenses = java.nio.file.Files.isRegularFile(lensesTarget, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                ? new String(StudioSourceSupport.readProjectBytes(lensesTarget, StudioSourceSupport.maxWorkspaceBytes()),
+                java.nio.charset.StandardCharsets.UTF_8)
+                : StudioSourceSupport.readProjectOntologyDraft(root).path("documents").path("lenses").asText("");
+        String lensesContent = PipelineConnector.mergeLenses(existingLenses, loaded.spec.id,
+                connector == null ? preview.path("lensesJson") : connector.compiled.lensesJson, mapper);
+        if (!factsOnly) StudioSourceSupport.atomicWriteUtf8(lensesTarget, lensesContent);
 
         boolean wroteShapes = false;
-        if (!shapesContent.isBlank()) {
+        if (!factsOnly && !shapesContent.isBlank()) {
             Path shapesTarget = StudioSourceSupport.projectLocalFile(root, shapesRel);
             StudioSourceSupport.atomicWriteUtf8(shapesTarget, shapesContent);
             wroteShapes = true;
@@ -589,6 +706,7 @@ public final class PipelineCommandHandler {
                     }
                 }
             }
+            if (ReviewMode.automatic(root)) approvedChoices.addAll(choiceById.keySet());
             // Transitively include non-rejected prerequisite entity choices so PROV-O materialization succeeds.
             List<String> queue = new ArrayList<>(approvedChoices);
             while (!queue.isEmpty()) {
@@ -612,23 +730,34 @@ public final class PipelineCommandHandler {
         } else {
             existingFacts = StudioSourceSupport.readProjectOntologyDraft(root).path("documents").path("facts").asText("");
         }
+        // Facts that were added before keep the time and source they were added with.
+        var present = StudioSourceSupport.readFactsNQuads(existingFacts);
+        int waiting = 0;
+        Set<String> addedChoices = new LinkedHashSet<>();
+        for (Map.Entry<String, JsonNode> choice : choiceById.entrySet()) {
+            boolean added = ExtractionStore.applied(present, choice.getValue());
+            if (added) {
+                approvedChoices.remove(choice.getKey());
+                addedChoices.add(choice.getKey());
+            }
+            else if (!approvedChoices.contains(choice.getKey()) && !rejectedChoices.contains(choice.getKey())) waiting++;
+        }
         boolean wroteFacts = false;
         if (!approvedChoices.isEmpty()) {
             String nextFacts = ProvenanceMaterializerVisitor.materializeWithProvO(
                     existingFacts, loaded.spec.id, loaded.spec.semanticDigest(mapper),
-                    preview.path("documentReview"), approvedChoices, Instant.now());
+                    preview.path("documentReview"), approvedChoices, addedChoices, Instant.now());
             StudioSourceSupport.atomicWriteUtf8(factsTarget, nextFacts);
             wroteFacts = true;
         }
 
-        boolean updateManifest = request.path("updateProjectConfig").asBoolean(true);
         boolean manifestLensesBound = false;
         if (updateManifest) {
             ObjectNode candidateDraft = StudioSourceSupport.readProjectOntologyDraft(root);
             boolean hasJdbc = !candidateDraft.path("documents").path("jdbc").asText("").isBlank();
             boolean hasMapping = !candidateDraft.path("documents").path("mapping").asText("").isBlank();
             boolean lensesCompatible = false;
-            if (hasJdbc && hasMapping) {
+            if (hasJdbc && hasMapping && !factsOnly) {
                 candidateDraft.withObjectProperty("documents").put("lenses", lensesContent);
                 try {
                     ObjectNode validated = StudioSourceSupport.runOntopOperation(candidateDraft, "validate", "", dataDir);
@@ -654,6 +783,12 @@ public final class PipelineCommandHandler {
             }
         }
 
+        if (connector != null) {
+            if (!manifestLensesBound) throw new IllegalStateException("The project could not use the rules of this pipeline. The ontology was not changed.");
+            connection = connector.summary();
+            connection.setAll(connector.stageMapping());
+        }
+
         ObjectNode out = mapper.createObjectNode()
                 .put("ok", true)
                 .put("pipelineId", loaded.spec.id)
@@ -661,12 +796,16 @@ public final class PipelineCommandHandler {
                 .put("lensesBytes", lensesContent.getBytes(java.nio.charset.StandardCharsets.UTF_8).length)
                 .put("factsUpdated", wroteFacts)
                 .put("approvedChoiceCount", approvedChoices.size())
+                .put("reviewCandidateCount", waiting)
+                .put("foundCount", choiceById.size())
+                .put("readsDocuments", loaded.spec.nodes.stream().anyMatch(node -> "rdf-facts".equals(node.track) && "source".equals(node.kind)))
                 .put("shapesUpdated", wroteShapes)
                 .put("manifestLensesBound", manifestLensesBound)
                 .put("ontopValidated", preview.path("ontopValidated").asBoolean(false))
                 .put("ontopTripleCount", preview.path("ontopTripleCount").asInt(0))
                 .put("sqlPlan", preview.path("sqlPlan").asText(""));
         out.set("counts", preview.path("counts"));
+        if (connection != null) out.set("connection", connection);
         return out;
     }
 

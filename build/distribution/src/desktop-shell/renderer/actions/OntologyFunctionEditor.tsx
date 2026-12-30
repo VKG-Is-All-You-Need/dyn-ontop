@@ -188,8 +188,8 @@ export function OntologyFunctionEditor({
             <h4 className="truncate font-mono text-sm font-semibold">{draft.id}</h4>
             <p className="text-xs text-muted-foreground">
               {draft.kind === 'DERIVED_PROPERTY'
-                ? t('Computed field returning a typed RDF literal.', '计算字段，输出强类型 RDF 字面量。')
-                : t('Boolean precondition guard evaluated before write execution.', '前置条件守卫，在写事务执行前完成布尔判定。')}
+                ? t('Computed field returning a typed RDF literal.', '根据对象的属性算出一个新值。')
+                : t('Boolean precondition guard evaluated before write execution.', '动作执行前先检查，不通过就不执行。')}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -199,14 +199,14 @@ export function OntologyFunctionEditor({
             </Button>
             <Button type="button" size="sm" data-function-stage="" disabled={busy} onClick={() => void onStage(draft)}>
               <Save size={13} />
-              {t('Stage Function', '暂存函数')}
+              {t('Stage Function', '保存')}
             </Button>
           </div>
         </div>
 
         <div className={isWide ? 'grid gap-3 grid-cols-3' : 'grid gap-2.5 grid-cols-1'}>
           <label className="space-y-1 text-xs">
-            <span className="text-muted-foreground">{t('Kind', '函数类型')}</span>
+            <span className="text-muted-foreground">{t('Kind', '用途')}</span>
             <select
               value={draft.kind}
               onChange={e => {
@@ -221,13 +221,13 @@ export function OntologyFunctionEditor({
               }}
               className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
             >
-              <option value="DERIVED_PROPERTY">DERIVED_PROPERTY</option>
-              <option value="PRECONDITION_GUARD">PRECONDITION_GUARD</option>
+              <option value="DERIVED_PROPERTY">{t('Calculate a value', '算出一个值')}</option>
+              <option value="PRECONDITION_GUARD">{t('Check before an Action', '动作前的检查')}</option>
             </select>
           </label>
 
           <label className="space-y-1 text-xs">
-            <span className="text-muted-foreground">{t('Return datatype', '返回数据类型')}</span>
+            <span className="text-muted-foreground">{t('Return datatype', '结果类型')}</span>
             <select
               value={draft.returnDatatype}
               onChange={e => setDraft(prev => ({ ...prev, returnDatatype: e.target.value }))}
@@ -240,19 +240,19 @@ export function OntologyFunctionEditor({
           </label>
 
           <label className="space-y-1 text-xs">
-            <span className="text-muted-foreground">{t('Pushdown mode', '下推策略')}</span>
+            <span className="text-muted-foreground">{t('Pushdown mode', '在哪里计算')}</span>
             <select
               value={draft.pushdownMode}
               onChange={e => setDraft(prev => ({ ...prev, pushdownMode: e.target.value as PushdownMode }))}
               className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
             >
-              <option value="AUTO">{t('AUTO (SQL + SPARQL AST)', 'AUTO（SQL + SPARQL 下推）')}</option>
-              <option value="MEMORY_ONLY">{t('MEMORY_ONLY (JVM EvalEx)', 'MEMORY_ONLY（仅内存计算）')}</option>
+              <option value="AUTO">{t('AUTO (SQL + SPARQL AST)', '自动')}</option>
+              <option value="MEMORY_ONLY">{t('MEMORY_ONLY (JVM EvalEx)', '只在内存中')}</option>
             </select>
           </label>
 
           <label className="space-y-1 text-xs">
-            <span className="text-muted-foreground">{t('Target Class', '目标本体类')}</span>
+            <span className="text-muted-foreground">{t('Target Class', '用在哪个类')}</span>
             {classOptions.length > 0 ? (
               <select
                 className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
@@ -277,7 +277,7 @@ export function OntologyFunctionEditor({
 
           {draft.kind === 'DERIVED_PROPERTY' ? (
             <label className="space-y-1 text-xs md:col-span-2">
-              <span className="text-muted-foreground">{t('Output Property', '输出属性')}</span>
+              <span className="text-muted-foreground">{t('Output Property', '结果写到')}</span>
               {propertyOptions.length > 0 ? (
                 <select
                   className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
@@ -302,7 +302,7 @@ export function OntologyFunctionEditor({
           ) : (
             <>
               <label className="space-y-1 text-xs">
-                <span className="text-muted-foreground">{t('Violation code', '拒绝错误码')}</span>
+                <span className="text-muted-foreground">{t('Violation code', '错误代号')}</span>
                 <Input
                   className="h-8 font-mono text-xs"
                   value={draft.violationCode ?? ''}
@@ -310,7 +310,7 @@ export function OntologyFunctionEditor({
                 />
               </label>
               <label className="space-y-1 text-xs">
-                <span className="text-muted-foreground">{t('Message template', '提示消息模板')}</span>
+                <span className="text-muted-foreground">{t('Message template', '不通过时的提示')}</span>
                 <Input
                   className="h-8 font-mono text-xs"
                   value={draft.messageTemplate ?? ''}
@@ -323,7 +323,7 @@ export function OntologyFunctionEditor({
 
         <div className="mt-3 space-y-2">
           <div className="text-xs font-medium text-muted-foreground">
-            {t('Declared Input Bindings', '已声明输入绑定')}
+            {t('Declared Input Bindings', '用到的数据')}
           </div>
           <div className="space-y-1.5">
             {Object.entries(draft.inputs ?? {}).map(([varName, binding]) => (
@@ -339,8 +339,8 @@ export function OntologyFunctionEditor({
                 >
                   {varName}
                 </button>
-                <span className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[10px]">
-                  {binding.sourceKind}
+                <span className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-xs">
+                  {binding.sourceKind === 'PROPERTY_IRI' ? t('Object property', '对象属性') : t('Action input', '动作填写项')}
                 </span>
                 <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground" title={binding.sourceRef}>
                   {shortIriName(binding.sourceRef)}
@@ -369,10 +369,10 @@ export function OntologyFunctionEditor({
                 setNewSourceKind(e.target.value as 'PROPERTY_IRI' | 'ACTION_PARAM')
                 setNewSourceRef('')
               }}
-              className="h-7 rounded-md border border-input bg-background px-1.5 text-[11px]"
+              className="h-7 rounded-md border border-input bg-background px-1.5 text-xs"
             >
-              <option value="PROPERTY_IRI">PROPERTY_IRI</option>
-              <option value="ACTION_PARAM">ACTION_PARAM</option>
+              <option value="PROPERTY_IRI">{t('Object property', '对象属性')}</option>
+              <option value="ACTION_PARAM">{t('Action input', '动作填写项')}</option>
             </select>
             {newSourceKind === 'PROPERTY_IRI' && propertyOptions.length > 0 ? (
               <select
@@ -407,7 +407,7 @@ export function OntologyFunctionEditor({
             <select
               value={newDatatype}
               onChange={e => setNewDatatype(e.target.value)}
-              className="h-7 rounded-md border border-input bg-background px-1.5 font-mono text-[11px]"
+              className="h-7 rounded-md border border-input bg-background px-1.5 font-mono text-xs"
             >
               {ACTION_XSD_DATATYPES.map(opt => (
                 <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -423,7 +423,7 @@ export function OntologyFunctionEditor({
         <div className="mt-3 space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-medium text-muted-foreground">
-              {t('EvalEx Expression (DECIMAL128 sandbox, click chips to insert)', 'EvalEx 表达式（点击下方芯片插入光标处）')}
+              {t('EvalEx Expression (DECIMAL128 sandbox, click chips to insert)', '公式（点下面的名字可以插入）')}
             </span>
           </div>
           <div className="flex flex-wrap gap-1">
@@ -432,7 +432,7 @@ export function OntologyFunctionEditor({
                 key={op}
                 type="button"
                 onClick={() => insertSnippet(`${op})`)}
-                className="rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] hover:bg-accent"
+                className="rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-xs hover:bg-accent"
               >
                 {op.replace(/\($/, '')}
               </button>
@@ -442,7 +442,7 @@ export function OntologyFunctionEditor({
                 key={`chip-${v}`}
                 type="button"
                 onClick={() => insertSnippet(v)}
-                className="rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] text-primary hover:bg-primary/20"
+                className="rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-mono text-xs text-primary hover:bg-primary/20"
               >
                 {v}
               </button>
@@ -475,12 +475,12 @@ export function OntologyFunctionEditor({
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h5 className="text-xs font-semibold">
-              {t('Interactive Trial & Pushdown Transpilation Preview', '交互试算与下推转译预览')}
+              {t('Interactive Trial & Pushdown Transpilation Preview', '试算')}
             </h5>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {t(
                 'Runs the sandboxed EvalEx evaluator and AST transpiler for Ontop Lens SQL and SPARQL BIND.',
-                '调用沙盒 EvalEx 求值器与 AST 转译器，实时生成 Ontop Lens SQL 与 SPARQL BIND 片段。'
+                '填几个值，看看算出来对不对，不影响真实数据。'
               )}
             </p>
           </div>
@@ -493,7 +493,7 @@ export function OntologyFunctionEditor({
             onClick={() => void runTrial()}
           >
             <Play size={13} />
-            {evaluating ? t('Evaluating…', '求值中…') : t('Run Trial Evaluation', '执行试算与转译')}
+            {evaluating ? t('Evaluating…', '求值中…') : t('Run Trial Evaluation', '试算')}
           </Button>
         </div>
 
@@ -520,7 +520,7 @@ export function OntologyFunctionEditor({
 
         <div className={isWide ? 'grid gap-3 grid-cols-2' : 'grid gap-3 grid-cols-1'}>
           <div className="rounded-md border border-border bg-muted/30 p-2.5">
-            <div className="mb-1 text-[11px] font-medium text-muted-foreground">
+            <div className="mb-1 text-xs font-medium text-muted-foreground">
               {t('Evaluated Output', '试算结果')}
             </div>
             {evalResult?.ok ? (
@@ -528,7 +528,7 @@ export function OntologyFunctionEditor({
                 <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
                   <CheckCircle2 size={13} className="text-emerald-600 dark:text-emerald-400" />
                   <span>{evalResult.result === null ? 'NULL' : String(evalResult.result)}</span>
-                  <span className="rounded bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                  <span className="rounded bg-background px-1.5 py-0.5 text-xs text-muted-foreground">
                     {evalResult.resultDatatype || draft.returnDatatype}
                   </span>
                 </div>
@@ -549,28 +549,28 @@ export function OntologyFunctionEditor({
               )
             ) : (
               <p className="text-xs text-muted-foreground">
-                {t('Click Run Trial Evaluation to compute sample output.', '点击“执行试算与转译”查看强类型求值结果。')}
+                {t('Click Run Trial Evaluation to compute sample output.', '点“试算”看结果。')}
               </p>
             )}
           </div>
 
           <div className="space-y-2 rounded-md border border-border bg-muted/30 p-2.5">
             <div>
-              <div className="mb-1 text-[11px] font-medium text-muted-foreground">
+              <div className="mb-1 text-xs font-medium text-muted-foreground">
                 {t('Ontop Lens SQL (PostgreSQL / DuckDB)', 'Ontop Lens SQL（PostgreSQL / DuckDB）')}
               </div>
-              <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-[11px] text-foreground">
+              <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs text-foreground">
                 {(evalResult?.sqlPushdownPostgres ?? draft.sqlPushdownPostgres) ||
-                  t('Memory-only (not pushed down to SQL).', '仅内存求值（未下推为 SQL）。')}
+                  t('Memory-only (not pushed down to SQL).', '在内存中计算。')}
               </pre>
             </div>
             <div className="border-t border-border/60 pt-2">
-              <div className="mb-1 text-[11px] font-medium text-muted-foreground">
-                {t('SPARQL BIND Preview', 'SPARQL BIND 转译预览')}
+              <div className="mb-1 text-xs font-medium text-muted-foreground">
+                {t('SPARQL BIND Preview', '对应的 SPARQL')}
               </div>
-              <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-[11px] text-foreground">
+              <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs text-foreground">
                 {(evalResult?.sparqlBindPreview ?? draft.sparqlBindPreview) ||
-                  t('Memory-only (not emitted as SPARQL BIND).', '仅内存求值（未转译为 SPARQL BIND）。')}
+                  t('Memory-only (not emitted as SPARQL BIND).', '在内存中计算。')}
               </pre>
             </div>
           </div>

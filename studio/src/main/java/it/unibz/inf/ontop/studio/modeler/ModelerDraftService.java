@@ -150,16 +150,8 @@ public final class ModelerDraftService {
                 ? ModelerSemanticDiffer.annotateDiff(baseScene, draftScene, mapper)
                 : baseScene;
 
-        boolean hasBaseConflict = false;
-        if (hasDraft) {
-            JsonNode storedBase = session.path("baseDigests");
-            for (Map.Entry<String, String> e : base.baseDigests.entrySet()) {
-                if (!storedBase.path(e.getKey()).asText("").equals(e.getValue())) {
-                    hasBaseConflict = true;
-                    break;
-                }
-            }
-        }
+        boolean hasBaseConflict = hasDraft
+                && !StudioSourceSupport.draftBaseConflict(session, base.topology, base.baseDigests).isEmpty();
 
         annotated.put("ok", true)
                 .put("hasDraft", hasDraft)
@@ -460,15 +452,7 @@ public final class ModelerDraftService {
             StudioSourceSupport.atomicWriteUtf8(StudioSourceSupport.projectLocalFile(root, DRAFT_SHAPES), shpText);
         }
 
-        // Preserve original baseDigests across multi-step draft edits so drift since draft start is detected!
-        ObjectNode baseDigestsNode = StudioSourceSupport.json().createObjectNode();
-        if (existingSession != null && existingSession.path("baseDigests").isObject()) {
-            baseDigestsNode.setAll((ObjectNode) existingSession.path("baseDigests"));
-        } else {
-            for (Map.Entry<String, String> e : base.baseDigests.entrySet()) {
-                baseDigestsNode.put(e.getKey(), e.getValue());
-            }
-        }
+        ObjectNode baseDigestsNode = StudioSourceSupport.draftBaseDigests(existingSession, base.baseDigests);
 
         String draftRevision = sha256Text(ontText + "\0" + mapText + "\0" + shpText + "\0" + String.join(",", modifiedRoles));
         ObjectNode session = StudioSourceSupport.json().createObjectNode()
@@ -506,21 +490,17 @@ public final class ModelerDraftService {
 
         // CAS baseline digest verification
         BaselineSnapshot live = readBaseline(root);
-        JsonNode storedBase = session.path("baseDigests");
-        for (Map.Entry<String, String> e : live.baseDigests.entrySet()) {
-            String recorded = storedBase.path(e.getKey()).asText("");
-            if (!recorded.equals(e.getValue())) {
-                return mapper.createObjectNode().put("ok", false).put("code", "BASE_CONFLICT")
-                        .put("message", "Project baseline changed on disk (" + e.getKey() + "). Reload or discard draft before publishing.");
-            }
+        String conflict = StudioSourceSupport.draftBaseConflict(session, live.topology, live.baseDigests);
+        if (!conflict.isEmpty()) {
+            return mapper.createObjectNode().put("ok", false).put("code", "BASE_CONFLICT")
+                    .put("message", "The project's " + conflict + " changed after this draft was made. Discard the draft and stage it again.");
         }
-        if (request.path("expectedBaseDigests").isObject()) {
-            JsonNode expBase = request.path("expectedBaseDigests");
-            for (Map.Entry<String, String> e : live.baseDigests.entrySet()) {
-                if (expBase.has(e.getKey()) && !expBase.path(e.getKey()).asText("").equals(e.getValue())) {
-                    return mapper.createObjectNode().put("ok", false).put("code", "BASE_CONFLICT")
-                            .put("message", "Baseline digest mismatch (" + e.getKey() + "). Reload before publishing.");
-                }
+        JsonNode expectedBase = request.path("expectedBaseDigests");
+        for (JsonNode role : session.path("modifiedRoles")) {
+            String key = role.asText() + "Sha256";
+            if (expectedBase.has(key) && !expectedBase.path(key).asText("").equals(live.baseDigests.get(key))) {
+                return mapper.createObjectNode().put("ok", false).put("code", "BASE_CONFLICT")
+                        .put("message", "The project's " + role.asText() + " changed while you were reviewing. Reload before publishing.");
             }
         }
 

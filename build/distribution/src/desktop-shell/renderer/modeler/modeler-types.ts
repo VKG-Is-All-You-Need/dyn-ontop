@@ -210,7 +210,7 @@ export function autoLayoutConceptScene(
   edges: ConceptEdge[]
 ): Record<string, { x: number; y: number }> {
   const g = new graphlib.Graph({ multigraph: true })
-  g.setGraph({ rankdir: 'LR', ranksep: 136, nodesep: 48, marginx: 24, marginy: 24 })
+  g.setGraph({ rankdir: 'LR', ranksep: 172, nodesep: 48, marginx: 24, marginy: 24 })
   g.setDefaultEdgeLabel(() => ({}))
   const nodeIds = new Set(nodes.map(n => n.iri))
   for (const node of nodes) {
@@ -234,29 +234,6 @@ export function autoLayoutConceptScene(
     }
   }
   return out
-}
-
-/** Groups parallel edges between the same unordered class pair and computes symmetric normal offsets. */
-export function computeParallelEdgeOffsets(edges: ConceptEdge[]): Map<string, number> {
-  const groups = new Map<string, ConceptEdge[]>()
-  for (const edge of edges) {
-    const key = edge.source < edge.target
-      ? `${edge.source}::${edge.target}`
-      : `${edge.target}::${edge.source}`
-    const list = groups.get(key) ?? []
-    list.push(edge)
-    groups.set(key, list)
-  }
-  const offsets = new Map<string, number>()
-  for (const list of groups.values()) {
-    list.sort((a, b) => a.id.localeCompare(b.id))
-    const count = list.length
-    for (let i = 0; i < count; i++) {
-      const spread = count === 1 ? 0 : (i - (count - 1) / 2) * 34
-      offsets.set(list[i].id, spread)
-    }
-  }
-  return offsets
 }
 
 export function extractTemplateSlots(template: string): string[] {

@@ -416,7 +416,7 @@ export function ConceptInspector({
         data-modeler-inspector=""
       >
         <div>
-          <div className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+          <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
             {isSubclass
               ? t('Subclass Hierarchy (rdfs:subClassOf)', '继承关系 (rdfs:subClassOf)')
               : selectedEdge.edgeKind === 'REIFIED_ROLE'
@@ -424,11 +424,11 @@ export function ConceptInspector({
                 : t('Object Relationship', '对象关系')}
           </div>
           <h3 className="mt-0.5 break-words text-sm font-semibold">{selectedEdge.label}</h3>
-          <p className="break-all font-mono text-[10px] text-muted-foreground">{selectedEdge.propertyIri}</p>
+          <p className="break-all font-mono text-xs text-muted-foreground">{selectedEdge.propertyIri}</p>
         </div>
 
         {isSubclass ? (
-          <div className="space-y-1.5 rounded-lg border border-border bg-background/60 p-2.5 text-[11px]">
+          <div className="space-y-1.5 rounded-lg border border-border bg-background/60 p-2.5 text-xs">
             <div className="flex justify-between gap-2">
               <span className="text-muted-foreground">{t('Subclass', '子类')}</span>
               <span className="truncate font-mono">{shortIri(selectedEdge.source)}</span>
@@ -440,7 +440,7 @@ export function ConceptInspector({
           </div>
         ) : (
           <section className="space-y-2 rounded-lg border border-border bg-background/60 p-2.5">
-            <label className="block space-y-1 text-[11px]">
+            <label className="block space-y-1 text-xs">
               <span className="text-muted-foreground">{t('Display label', '显示名称')}</span>
               <Input
                 className="h-7 text-xs"
@@ -449,7 +449,7 @@ export function ConceptInspector({
                 disabled={selectedEdge.diffStatus === 'REMOVED'}
               />
             </label>
-            <label className="block space-y-1 text-[11px]">
+            <label className="block space-y-1 text-xs">
               <span className="text-muted-foreground">{t('Domain class', '定义域类')}</span>
               <select
                 className="block h-7 w-full rounded-md border border-border bg-card px-2 text-xs"
@@ -462,7 +462,7 @@ export function ConceptInspector({
                 ))}
               </select>
             </label>
-            <label className="block space-y-1 text-[11px]">
+            <label className="block space-y-1 text-xs">
               <span className="text-muted-foreground">{t('Range class', '值域类')}</span>
               <select
                 className="block h-7 w-full rounded-md border border-border bg-card px-2 text-xs"
@@ -475,7 +475,7 @@ export function ConceptInspector({
                 ))}
               </select>
             </label>
-            <label className="block space-y-1 text-[11px]">
+            <label className="block space-y-1 text-xs">
               <span className="text-muted-foreground">{t('Cardinality (OWL + SHACL)', '基数约束')}</span>
               <select
                 className="block h-7 w-full rounded-md border border-border bg-card px-2 text-xs"
@@ -548,7 +548,7 @@ export function ConceptInspector({
       <aside className={`flex flex-col justify-center bg-card/50 p-4 text-center text-xs text-muted-foreground ${stacked ? '' : 'h-full min-h-0 overflow-y-auto border-l border-border'}`} data-modeler-inspector="">
         {t(
           'Select an entity class, N-ary relation, or relationship edge to edit ontology axioms, dual OWL/SHACL cardinalities, or Lens bindings.',
-          '请在画布或左侧资产树中选择实体类、多元关系或关系连线，以编辑本体公理、OWL/SHACL 双轨基数约束及虚拟视图映射。'
+          '在画布或左侧点选一个类或关系，就可以在这里修改。'
         )}
       </aside>
     )
@@ -562,7 +562,7 @@ export function ConceptInspector({
     <aside className={`flex flex-col gap-3.5 bg-card/50 p-3.5 text-xs ${stacked ? '' : 'h-full min-h-0 overflow-y-auto border-l border-border'}`} data-modeler-inspector="">
       <div className="space-y-1">
         <div className="flex items-center justify-between gap-2">
-          <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+          <span className={`rounded border px-1.5 py-0.5 text-xs font-medium ${
             selectedNode.nodeKind === 'REIFIED_RELATION_CLASS'
               ? 'border-indigo-500/45 bg-indigo-500/12 text-indigo-700 dark:text-indigo-300'
               : 'border-border bg-muted text-muted-foreground'
@@ -576,7 +576,7 @@ export function ConceptInspector({
               type="button"
               size="sm"
               variant="ghost"
-              className="h-6 px-2 text-[11px]"
+              className="h-6 px-2 text-xs"
               data-modeler-explore-instances=""
               onClick={() => onExploreInstances(selectedNode.label)}
             >
@@ -586,7 +586,7 @@ export function ConceptInspector({
           ) : null}
         </div>
         <h3 className="break-words text-sm font-semibold">{selectedNode.label}</h3>
-        <p className="break-all font-mono text-[10px] text-muted-foreground">{selectedNode.iri}</p>
+        <p className="break-all font-mono text-xs text-muted-foreground">{selectedNode.iri}</p>
       </div>
 
       {selectedNode.diffStatus === 'REMOVED' ? (
@@ -604,11 +604,11 @@ export function ConceptInspector({
       ) : (
         <>
           <section className="space-y-2 rounded-lg border border-border bg-background/60 p-2.5">
-            <label className="block space-y-1 text-[11px]">
+            <label className="block space-y-1 text-xs">
               <span className="text-muted-foreground">{t('Display label', '显示名称')}</span>
               <Input className="h-7 text-xs" value={label} onChange={e => setLabel(e.target.value)} />
             </label>
-            <label className="block space-y-1 text-[11px]">
+            <label className="block space-y-1 text-xs">
               <span className="text-muted-foreground">{t('Concept kind', '概念类型')}</span>
               <select
                 className="block h-7 w-full rounded-md border border-border bg-card px-2 text-xs"
@@ -619,19 +619,19 @@ export function ConceptInspector({
                 <option value="REIFIED_RELATION_CLASS">{t('N-ary reified relation', '多元关系类 (Reified)')}</option>
               </select>
             </label>
-            <label className="block space-y-1 text-[11px]">
+            <label className="block space-y-1 text-xs">
               <span className="text-muted-foreground">{t('Description', '描述说明')}</span>
               <Textarea className="min-h-14 text-xs" value={description} onChange={e => setDescription(e.target.value)} />
             </label>
 
             {/* Multi-select class chip combobox replacing comma-separated superclass IRIs */}
-            <div className="space-y-1 text-[11px]">
+            <div className="space-y-1 text-xs">
               <span className="text-muted-foreground">{t('Superclasses', '继承父类')}</span>
               <div className="flex flex-wrap items-center gap-1">
                 {superClassList.map(supIri => {
                   const found = scene.nodes.find(n => n.iri === supIri)
                   return (
-                    <Badge key={supIri} variant="secondary" className="gap-1 pr-1 text-[10px]">
+                    <Badge key={supIri} variant="secondary" className="gap-1 pr-1 text-xs">
                       <span>{found ? found.label : shortIri(supIri)}</span>
                       <button
                         type="button"
@@ -646,7 +646,7 @@ export function ConceptInspector({
                 })}
                 <Popover open={superPickerOpen} onOpenChange={setSuperPickerOpen}>
                   <PopoverTrigger asChild>
-                    <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[10px]">
+                    <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-xs">
                       <Plus size={10} />
                       {t('Pick superclass', '选择父类')}
                     </Button>
@@ -671,7 +671,7 @@ export function ConceptInspector({
                               >
                                 <Check className={`mr-2 size-3.5 ${active ? 'opacity-100' : 'opacity-0'}`} />
                                 <span className="truncate text-xs">{c.label}</span>
-                                <span className="ml-auto font-mono text-[9px] text-muted-foreground">{c.prefixedName}</span>
+                                <span className="ml-auto font-mono text-xs text-muted-foreground">{c.prefixedName}</span>
                               </CommandItem>
                             )
                           })}
@@ -686,12 +686,12 @@ export function ConceptInspector({
             {/* Attributes + Dual OWL/SHACL Cardinality */}
             <div className="space-y-1.5 border-t border-border/70 pt-2">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold">{t('Data attributes (OWL + SHACL)', '数据属性（OWL + SHACL 双轨）')}</span>
+                <span className="text-xs font-semibold">{t('Data attributes (OWL + SHACL)', '属性')}</span>
                 <Button
                   type="button"
                   size="sm"
                   variant="ghost"
-                  className="h-6 px-1.5 text-[10px]"
+                  className="h-6 px-1.5 text-xs"
                   onClick={() => {
                     const ns = primaryNs.endsWith('#') || primaryNs.endsWith('/') ? primaryNs : `${primaryNs}#`
                     const taken = attributes.map(a => a.propertyIri)
@@ -724,7 +724,7 @@ export function ConceptInspector({
                 <div key={`attr-${idx}`} className="space-y-1.5 rounded border border-border/80 bg-card p-2">
                   <div className="flex items-center gap-1">
                     <Input
-                      className="h-6 flex-1 text-[11px]"
+                      className="h-6 flex-1 text-xs"
                       value={attr.label}
                       placeholder={t('Display label (auto IRI)', '属性名称（自动推导 IRI）')}
                       onChange={e => {
@@ -743,7 +743,7 @@ export function ConceptInspector({
                       }}
                     />
                     <select
-                      className="h-6 rounded border border-border bg-background px-1 text-[10px]"
+                      className="h-6 rounded border border-border bg-background px-1 text-xs"
                       value={attr.cardinality}
                       onChange={e => {
                         const next = [...attributes]
@@ -757,7 +757,7 @@ export function ConceptInspector({
                       <option value="1..*">1..*</option>
                     </select>
                     <select
-                      className="h-6 rounded border border-border bg-background px-1 font-mono text-[9px]"
+                      className="h-6 rounded border border-border bg-background px-1 font-mono text-xs"
                       value={attr.datatypeIri}
                       onChange={e => {
                         const next = [...attributes]
@@ -794,14 +794,14 @@ export function ConceptInspector({
                     dataTestId={`attr-${idx}`}
                   />
 
-                  <details className="rounded border border-border/60 bg-background/50 px-1.5 py-1 text-[10px]">
+                  <details className="rounded border border-border/60 bg-background/50 px-1.5 py-1 text-xs">
                     <summary className="cursor-pointer text-muted-foreground">
                       {t('SHACL constraints', 'SHACL 约束')}
                     </summary>
                     <div className="mt-1.5 space-y-1">
                       <div className="grid grid-cols-3 gap-1">
                         <Input
-                          className="h-6 text-[9px]"
+                          className="h-6 text-xs"
                           placeholder="min"
                           value={attr.minInclusive}
                           onChange={e => {
@@ -811,7 +811,7 @@ export function ConceptInspector({
                           }}
                         />
                         <Input
-                          className="h-6 text-[9px]"
+                          className="h-6 text-xs"
                           placeholder="max"
                           value={attr.maxInclusive}
                           onChange={e => {
@@ -821,7 +821,7 @@ export function ConceptInspector({
                           }}
                         />
                         <Input
-                          className="h-6 text-[9px]"
+                          className="h-6 text-xs"
                           placeholder="regex"
                           value={attr.pattern}
                           onChange={e => {
@@ -833,7 +833,7 @@ export function ConceptInspector({
                       </div>
                       <div className="grid grid-cols-2 gap-1">
                         <Input
-                          className="h-6 text-[9px]"
+                          className="h-6 text-xs"
                           placeholder="minLength"
                           value={attr.minLength}
                           onChange={e => {
@@ -843,7 +843,7 @@ export function ConceptInspector({
                           }}
                         />
                         <Input
-                          className="h-6 text-[9px]"
+                          className="h-6 text-xs"
                           placeholder="maxLength"
                           value={attr.maxLength}
                           onChange={e => {
@@ -856,7 +856,7 @@ export function ConceptInspector({
                       <div className="space-y-1">
                         <div className="flex flex-wrap gap-1">
                           {attr.inValues.map((val, vi) => (
-                            <Badge key={`${val}-${vi}`} variant="outline" className="gap-0.5 px-1 text-[9px]">
+                            <Badge key={`${val}-${vi}`} variant="outline" className="gap-0.5 px-1 text-xs">
                               {val}
                               <button
                                 type="button"
@@ -873,7 +873,7 @@ export function ConceptInspector({
                         </div>
                         <div className="flex gap-1">
                           <Input
-                            className="h-6 flex-1 text-[9px]"
+                            className="h-6 flex-1 text-xs"
                             placeholder={t('Add sh:in allowed value…', '添加 sh:in 枚举值…')}
                             value={enumDrafts[idx] ?? ''}
                             onChange={e => setEnumDrafts(prev => ({ ...prev, [idx]: e.target.value }))}
@@ -893,7 +893,7 @@ export function ConceptInspector({
                             type="button"
                             size="sm"
                             variant="outline"
-                            className="h-6 px-1.5 text-[9px]"
+                            className="h-6 px-1.5 text-xs"
                             onClick={() => {
                               const v = (enumDrafts[idx] ?? '').trim()
                               if (!v || attr.inValues.includes(v)) return
@@ -908,7 +908,7 @@ export function ConceptInspector({
                         </div>
                       </div>
                       <Input
-                        className="h-6 text-[9px]"
+                        className="h-6 text-xs"
                         placeholder={t('sh:message validation message', 'sh:message 校验错误提示')}
                         value={attr.message}
                         onChange={e => {
@@ -927,14 +927,14 @@ export function ConceptInspector({
             {nodeKind === 'REIFIED_RELATION_CLASS' ? (
               <div className="space-y-1.5 border-t border-border/70 pt-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                  <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
                     {t('Participant roles', '参与角色')}
                   </span>
                   <Button
                     type="button"
                     size="sm"
                     variant="ghost"
-                    className="h-6 px-1.5 text-[10px]"
+                    className="h-6 px-1.5 text-xs"
                     onClick={() => {
                       const ns = primaryNs.endsWith('#') || primaryNs.endsWith('/') ? primaryNs : `${primaryNs}#`
                       const taken = roles.map(r => r.propertyIri)
@@ -959,7 +959,7 @@ export function ConceptInspector({
                   <div key={`role-${idx}`} className="space-y-1 rounded border border-indigo-500/30 bg-indigo-500/5 p-2">
                     <div className="flex items-center gap-1">
                       <Input
-                        className="h-6 flex-1 text-[11px]"
+                        className="h-6 flex-1 text-xs"
                         placeholder={t('Role label', '角色名称')}
                         value={role.label}
                         onChange={e => {
@@ -978,7 +978,7 @@ export function ConceptInspector({
                         }}
                       />
                       <select
-                        className="h-6 rounded border border-border bg-background px-1 text-[10px]"
+                        className="h-6 rounded border border-border bg-background px-1 text-xs"
                         value={role.cardinality}
                         onChange={e => {
                           const next = [...roles]
@@ -1001,7 +1001,7 @@ export function ConceptInspector({
                       </button>
                     </div>
                     <select
-                      className="block h-6 w-full rounded border border-border bg-background px-1.5 text-[10px]"
+                      className="block h-6 w-full rounded border border-border bg-background px-1.5 text-xs"
                       value={role.targetClassIri}
                       onChange={e => {
                         const next = [...roles]
@@ -1040,7 +1040,7 @@ export function ConceptInspector({
           {/* Virtual Mapping Binding Form (Base Tables + Phase 2 Ontop Lenses) */}
           <section className="space-y-2 rounded-lg border border-border bg-background/60 p-2.5" data-modeler-mapping-form="">
             <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1 text-[11px] font-semibold">
+              <span className="inline-flex items-center gap-1 text-xs font-semibold">
                 {activeRelation?.sourceType === 'ONTOP_LENS' ? <Layers size={12} className="text-sky-600" /> : <Database size={12} />}
                 {t('Virtual Mapping (Tables & Lenses)', '虚拟映射（物理表与 Lenses）')}
               </span>
@@ -1048,7 +1048,7 @@ export function ConceptInspector({
                 type="button"
                 size="sm"
                 variant="ghost"
-                className="h-6 px-1.5 text-[10px]"
+                className="h-6 px-1.5 text-xs"
                 disabled={sqlPreviewBusy}
                 data-modeler-sql-preview=""
                 onClick={() => void runSqlPreview()}
@@ -1059,7 +1059,7 @@ export function ConceptInspector({
             </div>
 
             {scene.mappingFormat === 'r2rml' ? (
-              <div className="space-y-2 rounded border border-border bg-muted/30 p-2 text-[10px]" data-modeler-r2rml-summary="">
+              <div className="space-y-2 rounded border border-border bg-muted/30 p-2 text-xs" data-modeler-r2rml-summary="">
                 <p className="text-muted-foreground">
                   {t(
                     'This project uses R2RML mapping format. Review parsed TriplesMaps below or edit raw R2RML in Advanced Source.',
@@ -1068,7 +1068,7 @@ export function ConceptInspector({
                 </p>
                 {scene.mappings.length > 0 ? (
                   <div className="max-h-36 overflow-auto rounded border border-border bg-background">
-                    <table className="w-full text-left text-[10px]">
+                    <table className="w-full text-left text-xs">
                       <thead className="border-b border-border bg-muted/50 text-muted-foreground">
                         <tr>
                           <th className="px-1.5 py-1">ID</th>
@@ -1092,7 +1092,7 @@ export function ConceptInspector({
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="h-6 w-full text-[10px]"
+                  className="h-6 w-full text-xs"
                   onClick={() => {
                     setRawRole('mapping')
                     setRawOpen(true)
@@ -1103,10 +1103,10 @@ export function ConceptInspector({
               </div>
             ) : (
               <>
-                <label className="block space-y-1 text-[11px]">
+                <label className="block space-y-1 text-xs">
                   <span className="text-muted-foreground">{t('Source relation', '源关系（物理表 / Ontop Lens）')}</span>
                   <select
-                    className="block h-7 w-full rounded-md border border-border bg-card px-2 text-[11px]"
+                    className="block h-7 w-full rounded-md border border-border bg-card px-2 text-xs"
                     value={selectedRelationId}
                     onChange={e => setSelectedRelationId(e.target.value)}
                   >
@@ -1139,15 +1139,15 @@ export function ConceptInspector({
                   </select>
                 </label>
 
-                <label className="block space-y-1 text-[11px]">
+                <label className="block space-y-1 text-xs">
                   <span className="text-muted-foreground">{t('Mapping ID', '映射规则 ID')}</span>
-                  <Input className="h-7 font-mono text-[10px]" value={mappingId} onChange={e => setMappingId(e.target.value)} />
+                  <Input className="h-7 font-mono text-xs" value={mappingId} onChange={e => setMappingId(e.target.value)} />
                 </label>
 
-                <label className="block space-y-1 text-[11px]">
+                <label className="block space-y-1 text-xs">
                   <span className="text-muted-foreground">{t('Subject IRI template ({col})', '主体复合 IRI 模板')}</span>
                   <Input
-                    className="h-7 font-mono text-[10px]"
+                    className="h-7 font-mono text-xs"
                     value={subjectTemplate}
                     onChange={e => setSubjectTemplate(e.target.value)}
                   />
@@ -1160,7 +1160,7 @@ export function ConceptInspector({
                         key={col.name}
                         type="button"
                         onClick={() => setSubjectTemplate(prev => `${prev}/{${col.name}}`)}
-                        className={`rounded border px-1.5 py-0.5 font-mono text-[9px] hover:bg-accent ${
+                        className={`rounded border px-1.5 py-0.5 font-mono text-xs hover:bg-accent ${
                           col.key
                             ? 'border-sky-500/45 bg-sky-500/10 text-sky-700 dark:text-sky-300'
                             : 'border-border bg-card text-muted-foreground'
@@ -1175,7 +1175,7 @@ export function ConceptInspector({
                 {activeRelation && activeRelation.keyColumns.length > 0 ? (
                   <div
                     data-modeler-key-coverage={missingKeyCols.length === 0 ? 'complete' : 'incomplete'}
-                    className={`flex items-start gap-1.5 rounded border px-2 py-1 text-[10px] ${
+                    className={`flex items-start gap-1.5 rounded border px-2 py-1 text-xs ${
                       missingKeyCols.length === 0
                         ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                         : 'border-amber-500/45 bg-amber-500/10 text-amber-700 dark:text-amber-300'
@@ -1188,7 +1188,7 @@ export function ConceptInspector({
                     )}
                     <span>
                       {missingKeyCols.length === 0
-                        ? t('All key determinants covered in IRI template.', '主语模板已完整覆盖主键/唯一键决定簇。')
+                        ? t('All key determinants covered in IRI template.', '对象编号包含了全部主键。')
                         : t(
                             `Missing key column(s) in IRI template: ${missingKeyCols.join(', ')}`,
                             `主语模板缺少键列：${missingKeyCols.join('、')}`
@@ -1199,17 +1199,17 @@ export function ConceptInspector({
 
                 {attributes.length > 0 ? (
                   <div className="space-y-1 border-t border-border/70 pt-1.5">
-                    <div className="text-[10px] font-medium text-muted-foreground">
+                    <div className="text-xs font-medium text-muted-foreground">
                       {t('Property-to-column bindings', '数据属性列绑定')}
                     </div>
                     {attributes.map(attr => {
                       const currentVal = columnBindings[attr.propertyIri] ?? ''
                       return (
                         <div key={attr.propertyIri} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-1.5">
-                          <span className="truncate text-[10px]" title={attr.propertyIri}>{attr.label || shortIri(attr.propertyIri)}</span>
+                          <span className="truncate text-xs" title={attr.propertyIri}>{attr.label || shortIri(attr.propertyIri)}</span>
                           {relColumns.length > 0 ? (
                             <select
-                              className="h-6 rounded border border-border bg-card px-1 font-mono text-[9px]"
+                              className="h-6 rounded border border-border bg-card px-1 font-mono text-xs"
                               value={currentVal}
                               onChange={e =>
                                 setColumnBindings(prev => ({ ...prev, [attr.propertyIri]: e.target.value }))
@@ -1225,7 +1225,7 @@ export function ConceptInspector({
                             </select>
                           ) : (
                             <Input
-                              className="h-6 font-mono text-[9px]"
+                              className="h-6 font-mono text-xs"
                               placeholder={t('column', '列名')}
                               value={currentVal}
                               onChange={e =>
@@ -1242,7 +1242,7 @@ export function ConceptInspector({
                 {/* Preserved & editable Object-Property (Foreign Key) Bindings */}
                 <div className="space-y-1.5 border-t border-border/70 pt-1.5" data-modeler-object-bindings="">
                   <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1 text-[10px] font-medium text-muted-foreground">
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
                       <Link2 size={10} />
                       {t('Object-property (FK) bindings', '对象关系（外键 IRI）绑定')}
                     </span>
@@ -1250,7 +1250,7 @@ export function ConceptInspector({
                       type="button"
                       size="sm"
                       variant="ghost"
-                      className="h-5 px-1.5 text-[10px]"
+                      className="h-5 px-1.5 text-xs"
                       onClick={() =>
                         setObjectBindings(prev => [
                           ...prev,
@@ -1266,7 +1266,7 @@ export function ConceptInspector({
                     </Button>
                   </div>
                   {objectBindings.length === 0 ? (
-                    <p className="text-[9px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       {t('No foreign-key object-property bindings on this mapping.', '当前映射暂无对象关系外键绑定。')}
                     </p>
                   ) : null}
@@ -1274,7 +1274,7 @@ export function ConceptInspector({
                     <div key={`ob-${oi}`} className="space-y-1 rounded border border-border/70 bg-card p-1.5">
                       <div className="flex items-center gap-1">
                         <select
-                          className="h-6 flex-1 rounded border border-border bg-background px-1 text-[10px]"
+                          className="h-6 flex-1 rounded border border-border bg-background px-1 text-xs"
                           value={ob.propertyIri}
                           onChange={e => {
                             const next = [...objectBindings]
@@ -1300,7 +1300,7 @@ export function ConceptInspector({
                         </button>
                       </div>
                       <Input
-                        className="h-6 font-mono text-[9px]"
+                        className="h-6 font-mono text-xs"
                         placeholder="https://example.org/item/{fk_col}"
                         value={ob.targetIriTemplate}
                         onChange={e => {
@@ -1332,7 +1332,7 @@ export function ConceptInspector({
                 </div>
 
                 {extraLiteralBindings.length > 0 ? (
-                  <div className="space-y-1 border-t border-border/70 pt-1.5 text-[9px] text-muted-foreground">
+                  <div className="space-y-1 border-t border-border/70 pt-1.5 text-xs text-muted-foreground">
                     <span>
                       {t(
                         `Preserving ${extraLiteralBindings.length} additional mapped literal binding(s).`,
@@ -1342,10 +1342,10 @@ export function ConceptInspector({
                   </div>
                 ) : null}
 
-                <label className="block space-y-1 border-t border-border/70 pt-1.5 text-[11px]">
+                <label className="block space-y-1 border-t border-border/70 pt-1.5 text-xs">
                   <span className="text-muted-foreground">{t('Optional SQL WHERE filter', '可选 SQL WHERE 过滤条件')}</span>
                   <Input
-                    className="h-6 font-mono text-[9px]"
+                    className="h-6 font-mono text-xs"
                     placeholder={t('e.g. status <> \'ARCHIVED\'', '例如 status <> \'ARCHIVED\'')}
                     value={whereClause}
                     onChange={e => setWhereClause(e.target.value)}
@@ -1368,10 +1368,10 @@ export function ConceptInspector({
             )}
 
             {sqlPreviewError ? (
-              <p className="break-words text-[10px] text-destructive">{sqlPreviewError}</p>
+              <p className="break-words text-xs text-destructive">{sqlPreviewError}</p>
             ) : null}
             {sqlPreview ? (
-              <pre className="max-h-36 overflow-auto rounded border border-border bg-muted/40 p-2 font-mono text-[9px] leading-relaxed">
+              <pre className="max-h-36 overflow-auto rounded border border-border bg-muted/40 p-2 font-mono text-xs leading-relaxed">
                 {sqlPreview}
               </pre>
             ) : null}
@@ -1383,7 +1383,7 @@ export function ConceptInspector({
             open={rawOpen}
             onToggle={e => setRawOpen((e.target as HTMLDetailsElement).open)}
           >
-            <summary className="cursor-pointer text-[11px] font-medium">
+            <summary className="cursor-pointer text-xs font-medium">
               {t('Advanced raw editor (.ttl / .obda)', '高级源码编辑（.ttl / .obda）')}
             </summary>
             {rawOpen ? (
@@ -1394,7 +1394,7 @@ export function ConceptInspector({
                       key={r}
                       type="button"
                       onClick={() => setRawRole(r)}
-                      className={`rounded border px-2 py-0.5 text-[10px] ${
+                      className={`rounded border px-2 py-0.5 text-xs ${
                         rawRole === r ? 'border-primary/60 bg-primary/10 font-medium' : 'border-border text-muted-foreground'
                       }`}
                     >

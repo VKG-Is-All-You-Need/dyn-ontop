@@ -21,7 +21,6 @@ import org.eclipse.rdf4j.model.vocabulary.RDF;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Date;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -36,10 +35,8 @@ public final class ProvenanceMaterializerVisitor {
 
     private ProvenanceMaterializerVisitor() {}
 
-    public static ObjectNode collectCandidates(Path projectRoot,
-                                               PipelineSpec spec,
-                                               Path dataDir,
-                                               ObjectMapper mapper) throws Exception {
+    /** Project-relative paths of the documents and graphs a pipeline takes facts from, or null when it has none. */
+    static List<String> documents(Path projectRoot, PipelineSpec spec) throws Exception {
         Set<String> docPaths = new LinkedHashSet<>();
         for (PipelineSpec.PipelineNode node : spec.nodes) {
             if (!"rdf-facts".equals(node.track) || !"source".equals(node.kind)) continue;
@@ -54,7 +51,15 @@ public final class ProvenanceMaterializerVisitor {
                 }
             }
         }
-        if (docPaths.isEmpty()) {
+        return docPaths.isEmpty() ? null : List.copyOf(docPaths);
+    }
+
+    /** The candidates of a pipeline: what was saved for the current documents, or found again when they changed. */
+    public static ObjectNode collectCandidates(Path projectRoot,
+                                               PipelineSpec spec,
+                                               Path dataDir,
+                                               ObjectMapper mapper) throws Exception {
+        if (documents(projectRoot, spec) == null) {
             ObjectNode empty = mapper.createObjectNode()
                     .put("ok", true)
                     .put("reviewId", "")
@@ -64,9 +69,7 @@ public final class ProvenanceMaterializerVisitor {
             empty.putArray("choices");
             return empty;
         }
-        ObjectNode baseWorkspace = StudioSourceSupport.readProjectOntologyDraft(projectRoot);
-        return StudioSourceSupport.extractDocumentReviewCandidates(
-                baseWorkspace, projectRoot, new ArrayList<>(docPaths), dataDir);
+        return ExtractionStore.candidates(projectRoot, spec, dataDir, mapper);
     }
 
     /**
@@ -78,6 +81,17 @@ public final class ProvenanceMaterializerVisitor {
                                               String semanticDigest,
                                               JsonNode reviewPayload,
                                               Set<String> approvedChoiceIds,
+                                              Instant timestamp) throws Exception {
+        return materializeWithProvO(existingFactsNQuads, pipelineId, semanticDigest, reviewPayload, approvedChoiceIds, Set.of(), timestamp);
+    }
+
+    /** @param addedChoiceIds entries that are in the facts already; others may build on them, but they are not written again. */
+    public static String materializeWithProvO(String existingFactsNQuads,
+                                              String pipelineId,
+                                              String semanticDigest,
+                                              JsonNode reviewPayload,
+                                              Set<String> approvedChoiceIds,
+                                              Set<String> addedChoiceIds,
                                               Instant timestamp) throws Exception {
         Model merged = new LinkedHashModel();
         if (existingFactsNQuads != null && !existingFactsNQuads.isBlank()) {
@@ -97,7 +111,7 @@ public final class ProvenanceMaterializerVisitor {
                 if (!approvedChoiceIds.contains(choiceId)) continue;
                 boolean reqSatisfied = true;
                 for (JsonNode req : choice.path("requires")) {
-                    if (!approvedChoiceIds.contains(req.asText())) {
+                    if (!approvedChoiceIds.contains(req.asText()) && !addedChoiceIds.contains(req.asText())) {
                         reqSatisfied = false;
                         break;
                     }
@@ -121,9 +135,7 @@ public final class ProvenanceMaterializerVisitor {
                                 VALUES.createLiteral(anchorLoc));
                     }
                 }
-                IRI provEntity = VALUES.createIRI(ns + "prov/" + Hashing.sha256()
-                        .hashString(pipelineId + "\n" + choiceId + "\n" + sectionIriStr + "\n" + quote,
-                                StandardCharsets.UTF_8));
+                IRI provEntity = provenance(pipelineId, choice);
                 merged.add(provEntity, RDF.TYPE, PROV.ENTITY);
                 merged.add(provEntity, PROV.WAS_GENERATED_BY, activityIri);
                 merged.add(provEntity, PROV.GENERATED_AT_TIME, VALUES.createLiteral(when));
@@ -159,6 +171,48 @@ public final class ProvenanceMaterializerVisitor {
             merged.add(activityIri, PROV.ENDED_AT_TIME, VALUES.createLiteral(when));
         }
         return StudioSourceSupport.writeFactsNQuads(merged);
+    }
+
+    private static IRI provenance(String pipelineId, JsonNode choice) {
+        return VALUES.createIRI(StudioSourceSupport.sourceNamespace() + "prov/" + Hashing.sha256().hashString(
+                pipelineId + "\n" + choice.path("choiceId").asText("") + "\n" + choice.path("sectionIri").asText("").trim()
+                        + "\n" + choice.path("verbatimQuote").asText("").trim(), StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Takes one added fact out again together with its source, leaving everything the kept ones still need.
+     *
+     * @param kept added facts of this pipeline that stay
+     * @param others added facts of the other pipelines, which may describe the same objects
+     */
+    static void remove(Model facts, String pipelineId, JsonNode choice, List<JsonNode> kept, List<JsonNode> others) throws Exception {
+        Model needed = new LinkedHashModel();
+        for (JsonNode other : kept) needed.addAll(StudioSourceSupport.readFactsNQuads(other.path("factsNQuads").asText("")));
+        Model foreign = new LinkedHashModel();
+        for (JsonNode other : others) foreign.addAll(StudioSourceSupport.readFactsNQuads(other.path("factsNQuads").asText("")));
+        String section = choice.path("sectionIri").asText("").trim();
+        String activities = StudioSourceSupport.sourceNamespace() + "activity/pipeline/";
+        String ownActivities = activities + PipelineSpec.sqlSafeIdentifierPart(pipelineId) + "/";
+        Model own = StudioSourceSupport.readFactsNQuads(choice.path("factsNQuads").asText(""));
+        facts.remove(provenance(pipelineId, choice), null, null);
+        for (Statement fact : own) {
+            if (!needed.contains(fact) && !foreign.contains(fact)) facts.remove(fact.getSubject(), fact.getPredicate(), fact.getObject());
+        }
+        for (var subject : Set.copyOf(own.subjects())) {
+            if (needed.contains(subject, null, null)) continue;
+            for (var activity : Set.copyOf(facts.filter(subject, PROV.WAS_GENERATED_BY, null).objects())) {
+                if (activity.stringValue().startsWith(ownActivities)) facts.remove(subject, PROV.WAS_GENERATED_BY, activity);
+            }
+            if (!section.isEmpty() && !foreign.contains(subject, DCTERMS.SOURCE, VALUES.createIRI(section))) {
+                facts.remove(subject, PROV.WAS_DERIVED_FROM, VALUES.createIRI(section));
+            }
+            if (!foreign.contains(subject, null, null)) facts.remove(subject, RDF.TYPE, PROV.ENTITY);
+        }
+        if (!section.isEmpty() && !facts.contains(null, null, VALUES.createIRI(section))) facts.remove(VALUES.createIRI(section), null, null);
+        for (var activity : Set.copyOf(facts.filter(null, RDF.TYPE, PROV.ACTIVITY).subjects())) {
+            boolean ours = activity.stringValue().startsWith(activities);
+            if (ours && !facts.contains(null, PROV.WAS_GENERATED_BY, activity)) facts.remove(activity, null, null);
+        }
     }
 
     public static ArrayNode summarizeProvO(String factsNQuads, ObjectMapper mapper) {

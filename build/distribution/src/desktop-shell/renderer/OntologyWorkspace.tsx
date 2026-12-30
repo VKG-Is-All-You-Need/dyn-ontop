@@ -9,6 +9,7 @@ import { ImportPanel, QueryPanel, RuntimePanel } from './OntologyTools'
 import { ProjectConfiguration, type ConfigRole, type ProjectConfig } from './ProjectConfiguration'
 import { ProjectFilePicker } from './common/ProjectFilePicker'
 import { setOntologyWorkbenchRoute } from './ontology-ui-bridge'
+import { useOntologyDrafts } from './common/use-ontology-drafts'
 import { OntologyModelerPane } from './modeler/OntologyModelerPane'
 import type { WorkbenchContextCapsule } from './context-bus/workbench-context-bus'
 
@@ -71,13 +72,14 @@ type Operation = 'project-config' | 'save-config' | 'read-config-file' | 'save-c
   'upload-project-file-begin' | 'upload-project-file-chunk' | 'upload-project-file-commit' | 'upload-project-file-abort' |
   'query' | 'plan' | 'runtime-status' | 'start-sparql' | 'stop-sparql' | 'start-actions' | 'stop-actions' |
   'preview-import' | 'import-workspace' |
-  'sources-list' | 'sources-save' | 'source-secret' | 'source-probe' | 'source-catalog' | 'source-sample' |
+  'sources-list' | 'sources-save' | 'source-secret' | 'source-probe' | 'source-catalog' | 'source-sample' | 'source-usage' |
   'pipeline-list' | 'pipeline-load' | 'pipeline-save' | 'pipeline-create' | 'pipeline-rename' | 'pipeline-delete' | 'pipeline-override-save' | 'pipeline-draft-read' |
-  'pipeline-draft-accept' | 'pipeline-compile' | 'pipeline-preview' | 'pipeline-materialize' |
+  'pipeline-draft-accept' | 'pipeline-compile' | 'pipeline-preview' | 'pipeline-materialize' | 'pipeline-extraction' | 'pipeline-extract' | 'pipeline-extraction-remove' | 'pipeline-restore' | 'review-mode' |
   'modeler-scene' | 'modeler-catalog' | 'modeler-apply-ops' | 'modeler-save-raw' |
   'modeler-validate' | 'modeler-diff' | 'modeler-publish' | 'modeler-discard' | 'modeler-sql-preview' |
   'actions-scene' | 'actions-eval-function' | 'actions-apply-ops' | 'actions-load-starter' |
-  'actions-run-suite' | 'actions-preflight-sandbox' | 'actions-diff' | 'actions-publish' | 'actions-discard'
+  'actions-run-suite' | 'actions-preflight-sandbox' | 'actions-diff' | 'actions-publish' | 'actions-discard' |
+  'drafts-status' | 'drafts-publish' | 'drafts-undo' | 'drafts-discard'
 
 export type Request = (operation: Operation, input?: Record<string, unknown>) => Promise<Result>
 
@@ -157,10 +159,10 @@ export default function OntologyWorkspace({
   }, [scene, showEvidence, hasEvidence])
   const selected = visible.nodes.find(node => node.iri === selection)
 
-  const refresh = useCallback(async (query = '', preserveSelection = false) => {
+  const refresh = useCallback(async (query = '', preserveSelection = false, fresh = false) => {
     setPending(true)
     setFailure('')
-    const result = await request('graph', { search: query })
+    const result = await request('graph', { search: query, ...(fresh ? { fresh } : {}) })
     setExample(result.sample === true)
     if (result.ok && result.nodes && result.edges) {
       setService(current => result.connected ? Math.max(1, current) : 0)
@@ -201,6 +203,14 @@ export default function OntologyWorkspace({
   }, [openSeq])
 
   useEffect(() => { void load() }, [load])
+
+  const { publishedSeq } = useOntologyDrafts(projectId)
+  const loadedPublishRef = useRef(publishedSeq)
+  useEffect(() => {
+    if (loadedPublishRef.current === publishedSeq) return
+    loadedPublishRef.current = publishedSeq
+    void load()
+  }, [load, publishedSeq])
 
   function changed(result?: Result): void {
     if (result) setProject(result)
@@ -255,23 +265,23 @@ export default function OntologyWorkspace({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5">
+      {(active === 'graph' || active === 'config' || project?.config?.workspace) && <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5">
         <span className="mr-auto max-w-52 truncate text-xs text-muted-foreground" title={project?.config?.workspace}>
-          {project?.config?.workspace ?? (project?.configured ? 'dyontop.json' : '')}
+          {project?.config?.workspace ?? ''}
         </span>
-        {active === 'graph' && <form className="flex gap-1" onSubmit={event => { event.preventDefault(); void refresh(search) }}>
+        {active === 'graph' && <form className="flex gap-1" onSubmit={event => { event.preventDefault(); void refresh(search, false, true) }}>
           <Input value={search} onChange={event => setSearch(event.target.value)} aria-label={t('Find an object', '查找对象')} placeholder={t('Find an object', '查找对象')} />
           <Button type="submit" size="icon" variant="outline" disabled={pending} aria-label={t('Search', '搜索')}><Search size={15} /></Button>
         </form>}
-        <Button variant="outline" disabled={!project?.ok || pending} onClick={() => void choose()}><FolderOpen size={15} />{t('Link workspace ZIP', '关联工作区 ZIP')}</Button>
-      </div>
+        {(active === 'config' || project?.config?.workspace) && <Button variant="outline" disabled={!project?.ok || pending} onClick={() => void choose()}><FolderOpen size={15} />{t('Link workspace ZIP', '打开工作区包')}</Button>}
+      </div>}
       <Tabs value={active} onValueChange={v => { tabChosenRef.current = true; setActive(v) }} className="min-h-0 flex-1 gap-0">
         <div className="border-b border-border px-4">
           <TabsList variant="line" size="header" className="h-9">
-            <TabsTrigger value="graph" disabled={!project?.graphAvailable}>{t('Objects and Actions', '对象与动作')}</TabsTrigger>
-            <TabsTrigger value="modeler" data-ontology-subtab="modeler" disabled={!project?.ok}>{t('Concept Modeler (2D TBox)', '概念建模 (2D TBox)')}</TabsTrigger>
+            <TabsTrigger value="modeler" data-ontology-subtab="modeler" disabled={!project?.ok}>{t('Model', '模型')}</TabsTrigger>
+            <TabsTrigger value="graph" disabled={!project?.graphAvailable}>{t('Objects and Actions', '对象数据')}</TabsTrigger>
             {!embedded && <TabsTrigger value="import" disabled={!project?.ok}>{t('Import', '资料导入')}</TabsTrigger>}
-            <TabsTrigger value="query" disabled={!project?.graphAvailable}>{t('SPARQL', 'SPARQL 查询')}</TabsTrigger>
+            <TabsTrigger value="query" disabled={!project?.graphAvailable}>{t('SPARQL', '查询')}</TabsTrigger>
             {!embedded && <TabsTrigger value="runtime" disabled={!project?.graphAvailable && !project?.config?.files.server}>{t('Services', '服务管理')}</TabsTrigger>}
             <TabsTrigger value="config" onClick={() => { tabChosenRef.current = true }}>{t('Project configuration', '项目配置')}</TabsTrigger>
           </TabsList>
@@ -281,7 +291,13 @@ export default function OntologyWorkspace({
           <div className="grid min-h-0 flex-1 grid-cols-1 overflow-auto md:grid-cols-[minmax(0,1fr)_minmax(290px,340px)] md:overflow-hidden">
         <section aria-label={t('Business relationships', '业务关系')} className="relative min-h-[310px] overflow-hidden md:min-h-0">
           {visible.nodes.length ? <OntologyGraph key={`${graphKey}-${showEvidence}`} scene={visible} selected={selection} onSelect={select} />
-            : !pending && <p className="absolute inset-x-5 top-16 text-center text-sm text-muted-foreground">{t('No objects matched. Clear the search to see the workspace.', '没有匹配的对象。清空搜索可查看整个工作区。')}</p>}
+            : !pending && (search.trim()
+              ? <p className="absolute inset-x-5 top-16 text-center text-sm text-muted-foreground">{t('No objects matched. Clear the search to see the workspace.', '没有匹配的对象。清空搜索可查看全部。')}</p>
+              : <div data-ontology-no-objects="" className="absolute inset-x-5 top-16 space-y-3 text-center text-sm text-muted-foreground">
+                <p>{t('The model is ready, but it has no data yet.', '模型已经有了，还没有数据。')}</p>
+                <p>{t('Connect a database or upload files, then link them to the model.', '先连接数据库或上传文件，再把数据接到模型上。')}</p>
+                <Button size="sm" variant="outline" onClick={() => setOntologyWorkbenchRoute(projectId, { module: 'sources' })}>{t('Add data', '去添加数据')}</Button>
+              </div>)}
           {pending && <span role="status" className="absolute left-4 top-4 rounded-md border border-border bg-card px-3 py-1.5 text-xs">{t('Reading the ontology…', '正在读取本体…')}</span>}
           {hasEvidence && <Button
             size="sm" variant="outline" aria-pressed={showEvidence}
@@ -321,9 +337,6 @@ export default function OntologyWorkspace({
               setSearch(label)
               setActive('graph')
               if (project?.graphAvailable) void refresh(label)
-            }}
-            onPublished={() => {
-              void load()
             }}
           />
         </TabsContent>

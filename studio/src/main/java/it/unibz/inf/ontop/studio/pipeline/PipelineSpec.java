@@ -590,6 +590,12 @@ public final class PipelineSpec {
         return raw.replaceAll("[^A-Za-z0-9_]", "_");
     }
 
+    /** The datatype of a property binding or check. Agents also write it as datatypeIri, the name the ontology tools use. */
+    public static String datatype(JsonNode item) {
+        String datatype = item.path("datatype").asText("").trim();
+        return datatype.isEmpty() ? item.path("datatypeIri").asText("").trim() : datatype;
+    }
+
     public static String lensRelationName(String pipelineId, String nodeId) {
         return "p_" + sqlSafeIdentifierPart(pipelineId) + "__" + sqlSafeIdentifierPart(nodeId);
     }

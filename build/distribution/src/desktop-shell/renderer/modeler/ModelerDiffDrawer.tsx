@@ -55,7 +55,7 @@ export function ModelerDiffDrawer({
           <DialogDescription className="text-xs">
             {t(
               'Review exact baseline vs staged draft changes. Manual # and ; comments, @prefix headers, and untouched axioms are preserved byte-for-byte.',
-              '对比磁盘基线与暂存草稿差异。手工编写的 # / ; 注释、@prefix 前缀声明及未改动公理均按原样保留。'
+              '左边是已发布的内容，右边是草稿。没改到的部分和注释会原样保留。'
             )}
           </DialogDescription>
         </DialogHeader>
@@ -103,7 +103,7 @@ export function ModelerDiffDrawer({
             )
           })}
           {diff ? (
-            <span className="ml-auto font-mono text-[10px] text-muted-foreground">
+            <span className="ml-auto font-mono text-xs text-muted-foreground">
               {diff.topology}{diff.draftRevision ? ` · ${diff.draftRevision.slice(0, 10)}` : ''}
             </span>
           ) : null}

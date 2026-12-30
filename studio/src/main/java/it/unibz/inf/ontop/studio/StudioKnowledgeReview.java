@@ -18,6 +18,7 @@ import org.semanticweb.owlapi.model.parameters.Imports;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -34,7 +35,11 @@ final class StudioKnowledgeReview {
     private static final SimpleValueFactory VALUES = SimpleValueFactory.getInstance();
     private static final int MAX_OBJECTS = 32;
     private static final int MAX_LINKS = 40;
+    /** A submitted list is checked entry by entry, so it may be longer than what is looked for here. */
+    private static final int MAX_SUBMITTED_OBJECTS = 200;
+    private static final int MAX_SUBMITTED_FACTS = 600;
     private static final int MAX_EVIDENCE = 64;
+    private static final int MAX_QUOTE = 320;
 
     static final class Evidence {
         final IRI iri;
@@ -69,6 +74,19 @@ final class StudioKnowledgeReview {
     private static final class Vocabulary {
         final Map<String, Term> types = new LinkedHashMap<>();
         final Map<String, Term> relations = new LinkedHashMap<>();
+        /** Properties whose value is text, a number or a date; their range is the datatype. */
+        final Map<String, Term> values = new LinkedHashMap<>();
+        private final Map<String, Set<String>> broader = new HashMap<>();
+
+        /** A class together with every class it is a kind of. */
+        Set<String> withBroader(String type) {
+            var found = new java.util.LinkedHashSet<>(List.of(type));
+            var queue = new ArrayList<>(found);
+            for (int i = 0; i < queue.size(); i++) {
+                for (var parent : broader.getOrDefault(queue.get(i), Set.of())) if (found.add(parent)) queue.add(parent);
+            }
+            return found;
+        }
 
         Vocabulary(ObjectNode workspace) throws Exception {
             var ontology = StudioObjectReader.ontology(workspace);
@@ -87,6 +105,19 @@ final class StudioKnowledgeReview {
                         .map(axiom -> axiom.getRange().asOWLClass().getIRI().toString()).collect(Collectors.toSet());
                 relations.put(property.getIRI().toString(), term(ontology, property.getIRI(), domain, range));
             });
+            model.dataPropertiesInSignature(Imports.INCLUDED).filter(value -> !value.isBuiltIn()).sorted().forEach(property -> {
+                var domain = model.axioms(AxiomType.DATA_PROPERTY_DOMAIN, Imports.INCLUDED)
+                        .filter(axiom -> axiom.getProperty().equals(property) && axiom.getDomain().isNamed())
+                        .map(axiom -> axiom.getDomain().asOWLClass().getIRI().toString()).collect(Collectors.toSet());
+                var range = model.axioms(AxiomType.DATA_PROPERTY_RANGE, Imports.INCLUDED)
+                        .filter(axiom -> axiom.getProperty().equals(property) && axiom.getRange().isNamed())
+                        .map(axiom -> axiom.getRange().asOWLDatatype().getIRI().toString()).collect(Collectors.toSet());
+                values.put(property.getIRI().toString(), term(ontology, property.getIRI(), domain, range));
+            });
+            model.axioms(AxiomType.SUBCLASS_OF, Imports.INCLUDED)
+                    .filter(axiom -> axiom.getSubClass().isNamed() && axiom.getSuperClass().isNamed())
+                    .forEach(axiom -> broader.computeIfAbsent(axiom.getSubClass().asOWLClass().getIRI().toString(), key -> new HashSet<>())
+                            .add(axiom.getSuperClass().asOWLClass().getIRI().toString()));
         }
 
         private static Term term(java.util.Optional<org.semanticweb.owlapi.model.OWLOntology> ontology,
@@ -179,8 +210,90 @@ final class StudioKnowledgeReview {
         ObjectNode proposed = codex != null && !sample.isEmpty()
                 ? StudioDocumentAgent.propose(codex, sample, vocabulary.types.values(), vocabulary.relations.values())
                 : local(sample, vocabulary);
-        var choices = documentChoices(staged, snapshot, sample, proposed, vocabulary, reader, trace);
+        var choices = documentChoices(staged, snapshot, sample, proposed, vocabulary, reader, trace, MAX_OBJECTS, MAX_LINKS, new ArrayList<>());
         return new Plan(staged, choices, sample, source.size(), source.size() > sample.size());
+    }
+
+    /**
+     * Reviews facts somebody already found in the documents. Entries whose quote is not in the text, or which do not fit
+     * the ontology, are left out and explained in {@code problems}.
+     */
+    static Plan submitted(ObjectNode staged, List<String> files, StudioObjectReader reader, StudioRun trace,
+                          JsonNode found, List<String> problems) throws Exception {
+        var vocabulary = new Vocabulary(staged);
+        var snapshot = StudioSourceFacts.snapshot(staged);
+        var sections = evidence(snapshot, files);
+        ObjectNode proposed = JSON.createObjectNode();
+        for (String kind : List.of("objects", "links", "values")) {
+            var accepted = proposed.putArray(kind);
+            int position = 0;
+            for (var item : found.path(kind)) {
+                String name = kind + "[" + position++ + "]";
+                String problem = item.isObject() ? problem(kind, item, sections, vocabulary, found) : "it is not an object.";
+                if (!problem.isEmpty()) {
+                    problems.add(name + ": " + problem);
+                    continue;
+                }
+                accepted.add(((ObjectNode) item.deepCopy()).put("evidence", section(item, sections).iri.stringValue()));
+            }
+        }
+        var choices = documentChoices(staged, snapshot, sections, proposed, vocabulary, reader, trace,
+                MAX_SUBMITTED_OBJECTS, MAX_SUBMITTED_FACTS, problems);
+        return new Plan(staged, choices, sections, sections.size(), false);
+    }
+
+    /** The section a quote comes from; the location only decides between sections that both contain it. */
+    private static Evidence section(JsonNode item, List<Evidence> sections) {
+        String quote = normalize(item.path("quote").asText());
+        String location = normalize(item.path("location").asText());
+        Evidence first = null;
+        for (var part : sections) {
+            if (quote.isBlank() || !normalize(part.text).contains(quote)) continue;
+            if (!location.isBlank() && normalize(part.location).equals(location)) return part;
+            if (first == null) first = part;
+        }
+        return first;
+    }
+
+    private static String problem(String kind, JsonNode item, List<Evidence> sections, Vocabulary vocabulary, JsonNode found) {
+        String quote = normalize(item.path("quote").asText());
+        if (quote.isBlank() || quote.length() > MAX_QUOTE) return "give a quote of at most " + MAX_QUOTE + " characters.";
+        if (section(item, sections) == null) return "the quote is not in one section of the document. Copy it exactly.";
+        if (kind.equals("objects")) {
+            String label = item.path("label").asText().strip();
+            if (!item.path("id").asText().matches("[a-zA-Z0-9_-]{1,40}")) return "id must be 1-40 letters, digits, '-' or '_'.";
+            if (label.isEmpty() || label.length() > 120) return "give a label of at most 120 characters.";
+            if (!vocabulary.types.containsKey(item.path("classIri").asText())) return "classIri is not a class of this ontology.";
+            return quote.contains(normalize(label)) ? "" : "the quote does not contain the label.";
+        }
+        boolean link = kind.equals("links");
+        var property = (link ? vocabulary.relations : vocabulary.values).get(item.path("propertyIri").asText());
+        if (property == null) return "propertyIri is not " + (link ? "a relation" : "a value property") + " of this ontology.";
+        for (String end : link ? List.of("from", "to") : List.of("object")) {
+            JsonNode target = null;
+            for (var object : found.path("objects")) if (object.path("id").equals(item.path(end))) target = object;
+            if (target == null) return end + " must be the id of an entry in objects.";
+            var expected = end.equals("to") ? property.range : property.domain;
+            if (!vocabulary.withBroader(target.path("classIri").asText()).containsAll(expected)) {
+                return end + " must be " + String.join(" and ", expected) + ".";
+            }
+            if (link && !quote.contains(normalize(target.path("label").asText()))) return "the quote does not contain the label of " + end + ".";
+        }
+        if (link) return "";
+        String value = item.path("value").asText().strip();
+        if (value.isEmpty() || !quote.contains(normalize(value))) return "the quote does not contain the value.";
+        return literalOf(value, property) == null ? "the value is not a valid " + String.join(" or ", property.range) + "." : "";
+    }
+
+    private static Literal literalOf(String value, Term property) {
+        if (property.range.size() != 1) return VALUES.createLiteral(value);
+        var literal = VALUES.createLiteral(value, VALUES.createIRI(property.range.iterator().next()));
+        try {
+            return !org.eclipse.rdf4j.model.vocabulary.XSD.NAMESPACE.equals(literal.getDatatype().getNamespace())
+                    || org.eclipse.rdf4j.model.datatypes.XMLDatatypeUtil.isValidValue(value, literal.getDatatype()) ? literal : null;
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     static Plan graph(ObjectNode base, StudioGraphSource.Snapshot source) throws Exception {
@@ -323,12 +436,17 @@ final class StudioKnowledgeReview {
 
     private static List<Choice> documentChoices(ObjectNode staged, Model snapshot, List<Evidence> evidence,
                                                 ObjectNode proposed, Vocabulary vocabulary, StudioObjectReader reader,
-                                                StudioRun trace) throws Exception {
+                                                StudioRun trace, int maxObjects, int maxFacts,
+                                                List<String> problems) throws Exception {
+        int objects = proposed.path("objects").size();
+        int statements = proposed.path("links").size() + proposed.path("values").size();
+        if (objects > maxObjects) problems.add("Only the first " + maxObjects + " of " + objects + " objects were read.");
+        if (statements > maxFacts) problems.add("Only the first " + maxFacts + " of " + statements + " links and values were read.");
         var sections = evidence.stream().collect(Collectors.toMap(part -> part.iri.stringValue(), part -> part));
         var byId = new LinkedHashMap<String, JsonNode>();
         for (var item : proposed.path("objects")) {
             var id = item.path("id").asText();
-            if (byId.size() >= MAX_OBJECTS) break;
+            if (byId.size() >= maxObjects) break;
             if (id.matches("[a-zA-Z0-9_-]{1,40}") && item.path("label").asText().strip().length() <= 120
                     && !item.path("label").asText().isBlank() && vocabulary.types.containsKey(item.path("classIri").asText())
                     && justified(item, sections) && normalize(item.path("quote").asText()).contains(normalize(item.path("label").asText()))) {
@@ -337,6 +455,8 @@ final class StudioKnowledgeReview {
         }
         var existing = matches(staged, snapshot, byId, reader, trace);
         var ids = new LinkedHashMap<String, IRI>();
+        // A decision about an entry is kept under its content, so finding the facts again cannot move it to another one.
+        var keys = new HashMap<String, String>();
         var choices = new ArrayList<Choice>();
         for (var entry : byId.entrySet()) {
             var item = entry.getValue();
@@ -344,18 +464,24 @@ final class StudioKnowledgeReview {
             String label = item.path("label").asText().strip();
             String type = item.path("classIri").asText();
             var matches = existing.getOrDefault(id, Set.of());
-            if (matches.size() > 1) continue; // An ambiguous name requires a more specific source identifier.
-            var resource = matches.stream().findFirst().orElseGet(() -> VALUES.createIRI(StudioSourceFacts.NS + "object/"
-                    + Hashing.sha256().hashString(type + "\n" + normalize(label), StandardCharsets.UTF_8)));
+            if (matches.size() > 1) { // An ambiguous name requires a more specific source identifier.
+                problems.add("objects \"" + label + "\": the project has several objects with this name, so it was left out with its links and values.");
+                continue;
+            }
+            var own = VALUES.createIRI(StudioSourceFacts.NS + "object/"
+                    + Hashing.sha256().hashString(type + "\n" + normalize(label), StandardCharsets.UTF_8));
+            var resource = matches.stream().findFirst().orElse(own);
             ids.put(id, resource);
             var facts = new LinkedHashModel();
-            if (matches.isEmpty()) {
+            // An object an earlier review created is still described here, so that it can be taken out again.
+            if (resource.equals(own)) {
                 facts.add(resource, RDF.TYPE, VALUES.createIRI(type));
                 facts.add(resource, RDFS.LABEL, VALUES.createLiteral(label));
             }
             var part = sections.get(item.path("evidence").asText());
             facts.add(resource, DCTERMS.SOURCE, part.iri);
-            choices.add(new Choice("object:" + id, label, vocabulary.types.get(type).label + " · " + resource.stringValue(),
+            keys.put(id, "object:" + key(type, normalize(label), part.iri));
+            choices.add(new Choice(keys.get(id), label, vocabulary.types.get(type).label + " · " + resource.stringValue(),
                     citation(part, item), Set.of(), facts));
         }
         int count = 0;
@@ -363,19 +489,39 @@ final class StudioKnowledgeReview {
             String from = link.path("from").asText();
             String to = link.path("to").asText();
             var property = vocabulary.relations.get(link.path("propertyIri").asText());
-            if (count >= MAX_LINKS) break;
+            if (count >= maxFacts) break;
             if (property == null || !ids.containsKey(from) || !ids.containsKey(to) || !justified(link, sections)
-                    || !compatible(property, Set.of(byId.get(from).path("classIri").asText()), Set.of(byId.get(to).path("classIri").asText()))) continue;
+                    || !compatible(property, vocabulary.withBroader(byId.get(from).path("classIri").asText()),
+                    vocabulary.withBroader(byId.get(to).path("classIri").asText()))) continue;
             String quote = normalize(link.path("quote").asText());
             if (!quote.contains(normalize(byId.get(from).path("label").asText()))
                     || !quote.contains(normalize(byId.get(to).path("label").asText()))) continue;
             var part = sections.get(link.path("evidence").asText());
             var facts = relationFacts(ids.get(from), VALUES.createIRI(property.iri), ids.get(to), part.iri);
-            var requires = new HashSet<>(List.of("object:" + from, "object:" + to));
-            choices.add(new Choice("relation:" + (++count), byId.get(from).path("label").asText() + " → "
+            var requires = new HashSet<>(List.of(keys.get(from), keys.get(to)));
+            count++;
+            choices.add(new Choice("relation:" + key(keys.get(from), property.iri, keys.get(to), part.iri), byId.get(from).path("label").asText() + " → "
                     + byId.get(to).path("label").asText(), property.label, citation(part, link), Set.copyOf(requires), facts));
         }
+        for (var item : proposed.path("values")) {
+            if (count >= maxFacts) break;
+            String object = item.path("object").asText();
+            var property = vocabulary.values.get(item.path("propertyIri").asText());
+            String text = item.path("value").asText().strip();
+            if (property == null || !ids.containsKey(object) || !justified(item, sections)) continue;
+            var value = literalOf(text, property);
+            if (value == null) continue;
+            count++;
+            var part = sections.get(item.path("evidence").asText());
+            choices.add(new Choice("value:" + key(keys.get(object), property.iri, text, part.iri),
+                    byId.get(object).path("label").asText() + " → " + text, property.label, citation(part, item),
+                    Set.of(keys.get(object)), relationFacts(ids.get(object), VALUES.createIRI(property.iri), value, part.iri)));
+        }
         return choices;
+    }
+
+    private static String key(Object... parts) {
+        return Hashing.sha256().hashString(java.util.Arrays.toString(parts), StandardCharsets.UTF_8).toString().substring(0, 20);
     }
 
     private static Map<String, Set<IRI>> matches(ObjectNode workspace, Model snapshot, Map<String, JsonNode> candidates,
@@ -401,12 +547,16 @@ final class StudioKnowledgeReview {
         String title = workspace.path("business").path("titleProperty").asText();
         String labels = StudioObjectReader.term(RDFS.LABEL.stringValue()) + (title.isBlank() || title.equals(RDFS.LABEL.stringValue())
                 ? "" : " " + StudioObjectReader.term(title));
-        var query = "SELECT DISTINCT ?key ?object WHERE { VALUES (?key ?name ?type) { " + rows
+        var query = "SELECT DISTINCT ?key ?object ?title WHERE { VALUES (?key ?name ?type) { " + rows
                 + " } VALUES ?label { " + labels + " } ?object a ?type ; ?label ?title . "
                 + "FILTER(isIRI(?object) && LCASE(STR(?title)) = ?name) } LIMIT 100";
         for (var row : reader.query(workspace, query, trace)) {
             var matches = existing.get(StudioObjectReader.value(row, 0));
-            if (matches != null) matches.add(VALUES.createIRI(StudioObjectReader.value(row, 1)));
+            // The name is compared again: the engine drops the filter when only one object of the class has a name.
+            if (matches != null && normalize(StudioObjectReader.value(row, 2)).equals(
+                    normalize(candidates.get(StudioObjectReader.value(row, 0)).path("label").asText()))) {
+                matches.add(VALUES.createIRI(StudioObjectReader.value(row, 1)));
+            }
         }
         return existing;
     }
@@ -416,7 +566,7 @@ final class StudioKnowledgeReview {
     private static boolean justified(JsonNode item, Map<String, Evidence> sections) {
         var part = sections.get(item.path("evidence").asText());
         var quote = normalize(item.path("quote").asText());
-        return part != null && !quote.isBlank() && quote.length() <= 320 && normalize(part.text).contains(quote);
+        return part != null && !quote.isBlank() && quote.length() <= MAX_QUOTE && normalize(part.text).contains(quote);
     }
 
     private static String citation(Evidence part, JsonNode item) {
@@ -427,7 +577,7 @@ final class StudioKnowledgeReview {
         return from.containsAll(property.domain) && to.containsAll(property.range);
     }
 
-    private static Model relationFacts(IRI from, IRI property, IRI to, IRI evidence) {
+    private static Model relationFacts(IRI from, IRI property, org.eclipse.rdf4j.model.Value to, IRI evidence) {
         var model = new LinkedHashModel();
         model.add(from, property, to);
         var claim = VALUES.createIRI(StudioSourceFacts.NS + "claim/" + Hashing.sha256()

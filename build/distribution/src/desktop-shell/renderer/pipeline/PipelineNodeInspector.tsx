@@ -255,26 +255,26 @@ export function PipelineNodeInspector({
       <div className="flex items-start justify-between gap-2 border-b border-border pb-2">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
-            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium">
+            <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-medium">
               {nodeKindLabel(node.kind, chinese)}
             </span>
-            <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-foreground">
+            <span className="rounded bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-foreground">
               {trackLabel(node.track, chinese)}
             </span>
           </div>
-          <p className="mt-1 truncate font-mono text-[10px] text-muted-foreground">{node.id}</p>
+          <p className="mt-1 truncate font-mono text-xs text-muted-foreground">{node.id}</p>
         </div>
         <button
           type="button"
           onClick={onClose}
-          className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+          className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
         >
           {t('Close', '收起')}
         </button>
       </div>
 
       <label className="space-y-1">
-        <span className="text-[11px] font-medium text-muted-foreground">{t('Label', '节点名称')}</span>
+        <span className="text-xs font-medium text-muted-foreground">{t('Label', '节点名称')}</span>
         <Input
           className="h-7 text-xs"
           value={node.label}
@@ -285,7 +285,7 @@ export function PipelineNodeInspector({
       {node.kind === 'source' ? (
         <>
           <label className="space-y-1">
-            <span className="text-[11px] font-medium text-muted-foreground">{t('Bound source', '绑定数据源')}</span>
+            <span className="text-xs font-medium text-muted-foreground">{t('Bound source', '绑定数据源')}</span>
             <Select
               value={String(cfg.sourceId ?? '')}
               onValueChange={value => setCfg({ sourceId: value })}
@@ -304,13 +304,13 @@ export function PipelineNodeInspector({
           </label>
           {node.track === 'sql-relation' && selectedSource?.category === 'vkg-jdbc' ? (
             <div className="space-y-1">
-              <span className="text-[11px] font-medium text-muted-foreground">{t('Physical Table', '物理表')}</span>
+              <span className="text-xs font-medium text-muted-foreground">{t('Physical Table', '物理表')}</span>
               {sourceTables.length > 0 ? (
                 <Select
                   value={String(cfg.table ?? '')}
                   onValueChange={val => setCfg({ table: val })}
                 >
-                  <SelectTrigger className="h-7 font-mono text-[11px]">
+                  <SelectTrigger className="h-7 font-mono text-xs">
                     <SelectValue placeholder={t('Select table…', '选择表…')} />
                   </SelectTrigger>
                   <SelectContent>
@@ -324,7 +324,7 @@ export function PipelineNodeInspector({
               ) : (
                 <div className="flex gap-1">
                   <Input
-                    className="h-7 flex-1 font-mono text-[11px]"
+                    className="h-7 flex-1 font-mono text-xs"
                     value={String(cfg.table ?? customTable)}
                     placeholder="schema.table"
                     onChange={e => {
@@ -338,7 +338,7 @@ export function PipelineNodeInspector({
           ) : null}
           {node.track === 'sql-relation' ? (
             <div className="space-y-1">
-              <span className="text-[11px] font-medium text-muted-foreground">{t('Key columns', '主键列')}</span>
+              <span className="text-xs font-medium text-muted-foreground">{t('Key columns', '主键列')}</span>
               <ColumnMultiSelectChips
                 availableColumns={upstreamColumns}
                 selected={asStringArray(cfg.keyColumns)}
@@ -354,7 +354,7 @@ export function PipelineNodeInspector({
       {node.kind === 'rule-transform' ? (
         <>
           <label className="space-y-1">
-            <span className="text-[11px] font-medium text-muted-foreground">{t('Operator', 'Ontop Lens 算子')}</span>
+            <span className="text-xs font-medium text-muted-foreground">{t('Operator', 'Ontop Lens 算子')}</span>
             <Select
               value={operator}
               onValueChange={val => setCfg({ operator: val as RuleOperator })}
@@ -376,12 +376,12 @@ export function PipelineNodeInspector({
             <div className="space-y-2.5">
               <div className="space-y-1.5 rounded border bg-muted/20 p-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-medium">{t('Filter Conditions', '过滤条件构建器')}</span>
+                  <span className="text-xs font-medium">{t('Filter Conditions', '过滤条件构建器')}</span>
                   <Button
                     type="button"
                     size="sm"
                     variant="ghost"
-                    className="h-5 px-1.5 text-[10px]"
+                    className="h-5 px-1.5 text-xs"
                     onClick={() => {
                       const base = parsedFilterRows ?? []
                       const nextCol = colNames[0] ?? 'status'
@@ -404,7 +404,7 @@ export function PipelineNodeInspector({
                             setCfg({ filterExpression: compileFilterRows(next) })
                           }}
                         >
-                          <SelectTrigger className="h-6 w-14 text-[10px]"><SelectValue /></SelectTrigger>
+                          <SelectTrigger className="h-6 w-14 text-xs"><SelectValue /></SelectTrigger>
                           <SelectContent>
                             <SelectItem value="AND">AND</SelectItem>
                             <SelectItem value="OR">OR</SelectItem>
@@ -419,7 +419,7 @@ export function PipelineNodeInspector({
                           setCfg({ filterExpression: compileFilterRows(next) })
                         }}
                       >
-                        <SelectTrigger className="h-6 min-w-0 flex-1 font-mono text-[10px]">
+                        <SelectTrigger className="h-6 min-w-0 flex-1 font-mono text-xs">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -451,14 +451,14 @@ export function PipelineNodeInspector({
                           setCfg({ filterExpression: compileFilterRows(next) })
                         }}
                       >
-                        <SelectTrigger className="h-6 w-24 font-mono text-[10px]"><SelectValue /></SelectTrigger>
+                        <SelectTrigger className="h-6 w-24 font-mono text-xs"><SelectValue /></SelectTrigger>
                         <SelectContent>
                           {FILTER_OPS.map(op => <SelectItem key={op} value={op}>{op}</SelectItem>)}
                         </SelectContent>
                       </Select>
                       {row.op !== 'IS NULL' && row.op !== 'IS NOT NULL' ? (
                         <Input
-                          className="h-6 flex-1 font-mono text-[10px]"
+                          className="h-6 flex-1 font-mono text-xs"
                           value={row.value}
                           placeholder={t('value', '值')}
                           onChange={e => {
@@ -473,14 +473,14 @@ export function PipelineNodeInspector({
                 ))}
                 <Collapsible open={customSqlFilterOpen || parsedFilterRows === null} onOpenChange={setCustomSqlFilterOpen}>
                   <CollapsibleTrigger asChild>
-                    <button type="button" className="flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground">
+                    <button type="button" className="flex items-center gap-0.5 text-xs text-muted-foreground hover:text-foreground">
                       {customSqlFilterOpen ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
                       {t('Custom SQL filter', '自定义 SQL 条件')}
                     </button>
                   </CollapsibleTrigger>
                   <CollapsibleContent className="pt-1">
                     <Input
-                      className="h-7 font-mono text-[10px]"
+                      className="h-7 font-mono text-xs"
                       placeholder="status <> 'alert'"
                       value={filterExpr}
                       onChange={e => setCfg({ filterExpression: e.target.value })}
@@ -491,12 +491,12 @@ export function PipelineNodeInspector({
 
               <div className="space-y-1.5 rounded border bg-muted/20 p-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-medium">{t('Computed Columns (addedColumns)', '派生计算列')}</span>
+                  <span className="text-xs font-medium">{t('Computed Columns (addedColumns)', '派生计算列')}</span>
                   <Button
                     type="button"
                     size="sm"
                     variant="ghost"
-                    className="h-5 px-1.5 text-[10px]"
+                    className="h-5 px-1.5 text-xs"
                     onClick={() => setCfg({ addedColumns: [...addedCols, { name: `calc_${addedCols.length + 1}`, expression: '' }] })}
                   >
                     <Plus className="mr-0.5 size-3" />
@@ -507,7 +507,7 @@ export function PipelineNodeInspector({
                   <div key={idx} className="space-y-1 rounded border bg-background p-1.5">
                     <div className="flex items-center gap-1">
                       <Input
-                        className="h-6 flex-1 font-mono text-[10px]"
+                        className="h-6 flex-1 font-mono text-xs"
                         value={col.name}
                         placeholder="new_col"
                         onChange={e => {
@@ -525,7 +525,7 @@ export function PipelineNodeInspector({
                       </button>
                     </div>
                     <Input
-                      className="h-6 font-mono text-[10px]"
+                      className="h-6 font-mono text-xs"
                       value={col.expression}
                       placeholder="COALESCE(temperature_c, 0)"
                       onChange={e => {
@@ -545,7 +545,7 @@ export function PipelineNodeInspector({
                             setCfg({ addedColumns: next })
                           }}
                         >
-                          <Badge variant="outline" className="cursor-pointer font-mono text-[9px]">{chip.split('(')[0]}</Badge>
+                          <Badge variant="outline" className="cursor-pointer font-mono text-xs">{chip.split('(')[0]}</Badge>
                         </button>
                       ))}
                       {colNames.slice(0, 4).map(cName => (
@@ -558,7 +558,7 @@ export function PipelineNodeInspector({
                             setCfg({ addedColumns: next })
                           }}
                         >
-                          <Badge variant="secondary" className="cursor-pointer font-mono text-[9px]">{cName}</Badge>
+                          <Badge variant="secondary" className="cursor-pointer font-mono text-xs">{cName}</Badge>
                         </button>
                       ))}
                     </div>
@@ -571,30 +571,30 @@ export function PipelineNodeInspector({
           {operator === 'join' ? (
             <div className="space-y-2 rounded border bg-muted/20 p-2">
               <div className="grid grid-cols-2 gap-1.5">
-                <label className="space-y-0.5 text-[10px]">
+                <label className="space-y-0.5 text-xs">
                   <span className="text-muted-foreground">{t('Left prefix', '左表前缀')}</span>
                   <Input
-                    className="h-6 font-mono text-[10px]"
+                    className="h-6 font-mono text-xs"
                     value={leftPrefix}
                     onChange={e => applyJoinPairs(joinPairs, e.target.value, rightPrefix)}
                   />
                 </label>
-                <label className="space-y-0.5 text-[10px]">
+                <label className="space-y-0.5 text-xs">
                   <span className="text-muted-foreground">{t('Right prefix', '右表前缀')}</span>
                   <Input
-                    className="h-6 font-mono text-[10px]"
+                    className="h-6 font-mono text-xs"
                     value={rightPrefix}
                     onChange={e => applyJoinPairs(joinPairs, leftPrefix, e.target.value)}
                   />
                 </label>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium">{t('Join Keys (Left = Right)', '连接键映射')}</span>
+                <span className="text-xs font-medium">{t('Join Keys (Left = Right)', '连接键映射')}</span>
                 <Button
                   type="button"
                   size="sm"
                   variant="ghost"
-                  className="h-5 px-1.5 text-[10px]"
+                  className="h-5 px-1.5 text-xs"
                   onClick={() => applyJoinPairs([...joinPairs, { left: '', right: '' }])}
                 >
                   <Plus className="mr-0.5 size-3" />
@@ -611,12 +611,12 @@ export function PipelineNodeInspector({
                       applyJoinPairs(next)
                     }}
                   >
-                    <SelectTrigger className="h-6 min-w-0 flex-1 font-mono text-[10px]"><SelectValue placeholder="left" /></SelectTrigger>
+                    <SelectTrigger className="h-6 min-w-0 flex-1 font-mono text-xs"><SelectValue placeholder="left" /></SelectTrigger>
                     <SelectContent>
                       {leftCols.map(c => <SelectItem key={c.name} value={c.name}>{c.name}</SelectItem>)}
                     </SelectContent>
                   </Select>
-                  <span className="text-[10px]">=</span>
+                  <span className="text-xs">=</span>
                   <Select
                     value={pair.right || '__none__'}
                     onValueChange={v => {
@@ -625,7 +625,7 @@ export function PipelineNodeInspector({
                       applyJoinPairs(next)
                     }}
                   >
-                    <SelectTrigger className="h-6 min-w-0 flex-1 font-mono text-[10px]"><SelectValue placeholder="right" /></SelectTrigger>
+                    <SelectTrigger className="h-6 min-w-0 flex-1 font-mono text-xs"><SelectValue placeholder="right" /></SelectTrigger>
                     <SelectContent>
                       {rightCols.map(c => <SelectItem key={c.name} value={c.name}>{c.name}</SelectItem>)}
                     </SelectContent>
@@ -637,7 +637,7 @@ export function PipelineNodeInspector({
 
           {operator === 'flatten' ? (
             <div className="space-y-2 rounded border border-sky-500/30 bg-sky-500/5 p-2" data-flatten-lens-form="">
-              <label className="space-y-0.5 text-[10px]">
+              <label className="space-y-0.5 text-xs">
                 <span className="font-medium text-foreground">{t('Flattened column (required)', '展开源列（必填）')}</span>
                 <div className="flex gap-1">
                   {upstreamColumns.length > 0 ? (
@@ -647,7 +647,7 @@ export function PipelineNodeInspector({
                         setCfg({ flattenedColumn: { name: v === '__none__' ? '' : v, datatype: flatObj.datatype || 'json' } })
                       }
                     >
-                      <SelectTrigger className="h-7 flex-1 font-mono text-[11px]" data-flatten-source-col="">
+                      <SelectTrigger className="h-7 flex-1 font-mono text-xs" data-flatten-source-col="">
                         <SelectValue placeholder={t('Select column…', '选择列名…')} />
                       </SelectTrigger>
                       <SelectContent>
@@ -659,7 +659,7 @@ export function PipelineNodeInspector({
                     </Select>
                   ) : (
                     <Input
-                      className="h-7 flex-1 font-mono text-[11px]"
+                      className="h-7 flex-1 font-mono text-xs"
                       data-flatten-source-col-input=""
                       value={flatObj.name ?? ''}
                       placeholder="tags_json"
@@ -670,7 +670,7 @@ export function PipelineNodeInspector({
                   )}
                 </div>
               </label>
-              <label className="space-y-0.5 text-[10px]">
+              <label className="space-y-0.5 text-xs">
                 <span className="font-medium text-foreground">{t('Source datatype', '源列数据类型')}</span>
                 <Select
                   value={flatObj.datatype || 'json'}
@@ -678,7 +678,7 @@ export function PipelineNodeInspector({
                     setCfg({ flattenedColumn: { name: flatObj.name || '', datatype: dt } })
                   }
                 >
-                  <SelectTrigger className="h-7 font-mono text-[11px]" data-flatten-datatype="">
+                  <SelectTrigger className="h-7 font-mono text-xs" data-flatten-datatype="">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -688,26 +688,26 @@ export function PipelineNodeInspector({
                   </SelectContent>
                 </Select>
               </label>
-              <label className="space-y-0.5 text-[10px]">
+              <label className="space-y-0.5 text-xs">
                 <span className="font-medium text-foreground">{t('New element column (new)', '展开元素列名 (required)')}</span>
                 <Input
-                  className="h-7 font-mono text-[11px]"
+                  className="h-7 font-mono text-xs"
                   data-flatten-new-col=""
                   value={String(cfg.newColumn ?? '')}
                   placeholder="tag_item"
                   onChange={e => setCfg({ newColumn: e.target.value })}
                 />
               </label>
-              <label className="space-y-0.5 text-[10px]">
+              <label className="space-y-0.5 text-xs">
                 <span className="text-muted-foreground">{t('Position column (optional)', '序号列名（可选）')}</span>
                 <Input
-                  className="h-7 font-mono text-[11px]"
+                  className="h-7 font-mono text-xs"
                   value={String(cfg.positionColumn ?? '')}
                   placeholder="tag_pos"
                   onChange={e => setCfg({ positionColumn: e.target.value })}
                 />
               </label>
-              <div className="space-y-0.5 text-[10px]">
+              <div className="space-y-0.5 text-xs">
                 <span className="text-muted-foreground">{t('Kept columns', '保留列')}</span>
                 <ColumnMultiSelectChips
                   availableColumns={upstreamColumns}
@@ -722,17 +722,17 @@ export function PipelineNodeInspector({
 
           {operator === 'union' ? (
             <div className="space-y-2 rounded border bg-muted/20 p-2" data-union-lens-form="">
-              <label className="flex items-center justify-between text-[11px]">
+              <label className="flex items-center justify-between text-xs">
                 <span>{t('Deduplicate rows (makeDistinct)', '去除重复行 (makeDistinct)')}</span>
                 <Switch
                   checked={Boolean(cfg.makeDistinct)}
                   onCheckedChange={checked => setCfg({ makeDistinct: checked })}
                 />
               </label>
-              <label className="space-y-0.5 text-[10px]">
+              <label className="space-y-0.5 text-xs">
                 <span className="text-muted-foreground">{t('Provenance column (optional)', '来源标记列（可选）')}</span>
                 <Input
-                  className="h-7 font-mono text-[11px]"
+                  className="h-7 font-mono text-xs"
                   value={String(cfg.provenanceColumn ?? '')}
                   placeholder="source_branch"
                   onChange={e => setCfg({ provenanceColumn: e.target.value })}
@@ -740,12 +740,12 @@ export function PipelineNodeInspector({
               </label>
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-medium">{t('Aligned Columns', '对齐列定义')}</span>
+                  <span className="text-xs font-medium">{t('Aligned Columns', '对齐列定义')}</span>
                   <Button
                     type="button"
                     size="sm"
                     variant="ghost"
-                    className="h-5 px-1.5 text-[10px]"
+                    className="h-5 px-1.5 text-xs"
                     onClick={() =>
                       setCfg({
                         alignedColumns: [...alignedCols, { name: `col_${alignedCols.length + 1}`, castType: '', branchExpressions: {} }]
@@ -760,7 +760,7 @@ export function PipelineNodeInspector({
                   <div key={idx} className="space-y-1 rounded border bg-background p-1.5">
                     <div className="flex items-center gap-1">
                       <Input
-                        className="h-6 flex-1 font-mono text-[10px]"
+                        className="h-6 flex-1 font-mono text-xs"
                         value={ac.name}
                         onChange={e => {
                           const next = [...alignedCols]
@@ -776,7 +776,7 @@ export function PipelineNodeInspector({
                           setCfg({ alignedColumns: next })
                         }}
                       >
-                        <SelectTrigger className="h-6 w-20 font-mono text-[9px]"><SelectValue placeholder="type" /></SelectTrigger>
+                        <SelectTrigger className="h-6 w-20 font-mono text-xs"><SelectValue placeholder="type" /></SelectTrigger>
                         <SelectContent>
                           {CAST_TYPES.map(ct => (
                             <SelectItem key={ct || '__none__'} value={ct || '__none__'}>{ct || 'auto'}</SelectItem>
@@ -792,10 +792,10 @@ export function PipelineNodeInspector({
                       </button>
                     </div>
                     {upstreamInputs.map(inp => (
-                      <div key={inp.id} className="flex items-center gap-1 text-[10px]">
+                      <div key={inp.id} className="flex items-center gap-1 text-xs">
                         <span className="w-16 truncate text-muted-foreground">{inp.label}</span>
                         <Input
-                          className="h-5 flex-1 font-mono text-[10px]"
+                          className="h-5 flex-1 font-mono text-xs"
                           value={ac.branchExpressions[inp.id] ?? ac.name}
                           onChange={e => {
                             const next = [...alignedCols]
@@ -816,7 +816,7 @@ export function PipelineNodeInspector({
 
           {operator === 'sql' ? (
             <div className="space-y-1.5">
-              <span className="text-[11px] font-medium text-muted-foreground">{t('Level-1 SQL query', 'Level-1 SQL 查询')}</span>
+              <span className="text-xs font-medium text-muted-foreground">{t('Level-1 SQL query', 'Level-1 SQL 查询')}</span>
               <div className="overflow-hidden rounded border border-border">
                 <Editor
                   height="130px"
@@ -831,31 +831,31 @@ export function PipelineNodeInspector({
                 <div className="flex flex-wrap gap-1">
                   {colNames.slice(0, 10).map(c => (
                     <button key={c} type="button" onClick={() => setCfg({ query: `${String(cfg.query ?? '')} ${c}` })}>
-                      <Badge variant="secondary" className="cursor-pointer font-mono text-[9px]">{c}</Badge>
+                      <Badge variant="secondary" className="cursor-pointer font-mono text-xs">{c}</Badge>
                     </button>
                   ))}
                 </div>
               ) : null}
-              <p className="rounded border bg-muted/40 p-1.5 text-[10px] text-muted-foreground">
+              <p className="rounded border bg-muted/40 p-1.5 text-xs text-muted-foreground">
                 {t('Note: Ontop 5 omits foreignKeys on SQLLens; declare foreign keys on upstream BasicLens/JoinLens nodes instead.', '提示：Ontop 5 在 SQLLens 中会忽略 foreignKeys，请在上游 BasicLens/JoinLens 上声明外键。')}
               </p>
             </div>
           ) : null}
 
           <div className="space-y-1">
-            <span className="text-[11px] font-medium text-muted-foreground">{t('Non-null columns', '非空约束列')}</span>
+            <span className="text-xs font-medium text-muted-foreground">{t('Non-null columns', '非空约束列')}</span>
             <ColumnMultiSelectChips availableColumns={upstreamColumns} selected={asStringArray(cfg.nonNullColumns)} onChange={next => setCfg({ nonNullColumns: next })} chinese={chinese} />
           </div>
           <div className="space-y-1">
-            <span className="text-[11px] font-medium text-muted-foreground">{t('Unique key columns', '唯一键列')}</span>
+            <span className="text-xs font-medium text-muted-foreground">{t('Unique key columns', '唯一键列')}</span>
             <ColumnMultiSelectChips availableColumns={upstreamColumns} selected={asStringArray(cfg.keyColumns)} onChange={next => setCfg({ keyColumns: next })} chinese={chinese} />
           </div>
           <div className="space-y-1">
-            <span className="text-[11px] font-medium text-muted-foreground">{t('Hidden columns', '隐藏列')}</span>
+            <span className="text-xs font-medium text-muted-foreground">{t('Hidden columns', '隐藏列')}</span>
             <ColumnMultiSelectChips availableColumns={upstreamColumns} selected={asStringArray(cfg.hiddenColumns)} onChange={next => setCfg({ hiddenColumns: next })} chinese={chinese} />
           </div>
           <div className="space-y-1">
-            <span className="text-[11px] font-medium text-muted-foreground">{t('IRI-safe columns', 'IRI 安全列')}</span>
+            <span className="text-xs font-medium text-muted-foreground">{t('IRI-safe columns', 'IRI 安全列')}</span>
             <ColumnMultiSelectChips availableColumns={upstreamColumns} selected={asStringArray(cfg.iriSafeColumns)} onChange={next => setCfg({ iriSafeColumns: next })} chinese={chinese} />
           </div>
         </>
@@ -864,7 +864,7 @@ export function PipelineNodeInspector({
       {node.kind === 'ontology-output' ? (
         <div className="space-y-2.5">
           <div className="space-y-1">
-            <span className="text-[11px] font-medium text-muted-foreground">{t('Target Class', '目标本体类')}</span>
+            <span className="text-xs font-medium text-muted-foreground">{t('Target Class', '目标本体类')}</span>
             <Select
               value={String(cfg.targetClassIri ?? '__custom__')}
               onValueChange={v => {
@@ -899,9 +899,9 @@ export function PipelineNodeInspector({
           {node.track === 'sql-relation' ? (
             <>
               <div className="space-y-1">
-                <span className="text-[11px] font-medium text-muted-foreground">{t('IRI template', '对象 IRI 模板')}</span>
+                <span className="text-xs font-medium text-muted-foreground">{t('IRI template', '对象 IRI 模板')}</span>
                 <Input
-                  className="h-7 font-mono text-[10px]"
+                  className="h-7 font-mono text-xs"
                   value={String(cfg.iriTemplate ?? '')}
                   placeholder={`${primaryNamespace}item/{id}`}
                   onChange={e => setCfg({ iriTemplate: e.target.value })}
@@ -914,7 +914,7 @@ export function PipelineNodeInspector({
                         type="button"
                         onClick={() => setCfg({ iriTemplate: `${String(cfg.iriTemplate ?? '')}{${c}}` })}
                       >
-                        <Badge variant="outline" className="cursor-pointer font-mono text-[9px]">{`{${c}}`}</Badge>
+                        <Badge variant="outline" className="cursor-pointer font-mono text-xs">{`{${c}}`}</Badge>
                       </button>
                     ))}
                   </div>
@@ -923,12 +923,12 @@ export function PipelineNodeInspector({
 
               <div className="space-y-1.5 rounded border bg-muted/20 p-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-medium">{t('Property Mappings', '属性映射')}</span>
+                  <span className="text-xs font-medium">{t('Property Mappings', '属性映射')}</span>
                   <Button
                     type="button"
                     size="sm"
                     variant="ghost"
-                    className="h-5 px-1.5 text-[10px]"
+                    className="h-5 px-1.5 text-xs"
                     onClick={() =>
                       setCfg({
                         propertyMappings: [
@@ -953,7 +953,7 @@ export function PipelineNodeInspector({
                           setCfg({ propertyMappings: next })
                         }}
                       >
-                        <SelectTrigger className="h-6 w-24 font-mono text-[10px]"><SelectValue placeholder="col" /></SelectTrigger>
+                        <SelectTrigger className="h-6 w-24 font-mono text-xs"><SelectValue placeholder="col" /></SelectTrigger>
                         <SelectContent>
                           {upstreamColumns.map(c => <SelectItem key={c.name} value={c.name}>{c.name}</SelectItem>)}
                           {pm.column && !colNames.includes(pm.column) ? <SelectItem value={pm.column}>{pm.column}</SelectItem> : null}
@@ -967,7 +967,7 @@ export function PipelineNodeInspector({
                           setCfg({ propertyMappings: next })
                         }}
                       >
-                        <SelectTrigger className="h-6 min-w-0 flex-1 text-[10px]"><SelectValue placeholder="property" /></SelectTrigger>
+                        <SelectTrigger className="h-6 min-w-0 flex-1 text-xs"><SelectValue placeholder="property" /></SelectTrigger>
                         <SelectContent>
                           {vocabProperties.map(p => <SelectItem key={p.iri} value={p.iri}>{p.label}</SelectItem>)}
                           {pm.propertyIri && !vocabProperties.some(p => p.iri === pm.propertyIri) ? (
@@ -979,7 +979,7 @@ export function PipelineNodeInspector({
                         <Trash2 className="size-3" />
                       </button>
                     </div>
-                    <div className="flex items-center justify-between gap-1 text-[10px]">
+                    <div className="flex items-center justify-between gap-1 text-xs">
                       <label className="flex items-center gap-1">
                         <Switch
                           checked={Boolean(pm.isObjectProperty)}
@@ -993,7 +993,7 @@ export function PipelineNodeInspector({
                       </label>
                       {pm.isObjectProperty ? (
                         <Input
-                          className="h-5 flex-1 font-mono text-[9px]"
+                          className="h-5 flex-1 font-mono text-xs"
                           value={pm.targetIriTemplate ?? `{${pm.column}}`}
                           onChange={e => {
                             const next = [...propMappings]
@@ -1010,7 +1010,7 @@ export function PipelineNodeInspector({
                             setCfg({ propertyMappings: next })
                           }}
                         >
-                          <SelectTrigger className="h-5 w-24 text-[9px]"><SelectValue /></SelectTrigger>
+                          <SelectTrigger className="h-5 w-24 text-xs"><SelectValue /></SelectTrigger>
                           <SelectContent>
                             <SelectItem value="__str__">string</SelectItem>
                             {XSD_TYPES.map(([iri, lbl]) => <SelectItem key={iri} value={iri}>{lbl}</SelectItem>)}
@@ -1024,12 +1024,12 @@ export function PipelineNodeInspector({
 
               <div className="space-y-1.5 rounded border bg-muted/20 p-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-medium">{t('SHACL Rules', 'SHACL 质量规则')}</span>
+                  <span className="text-xs font-medium">{t('SHACL Rules', 'SHACL 质量规则')}</span>
                   <Button
                     type="button"
                     size="sm"
                     variant="ghost"
-                    className="h-5 px-1.5 text-[10px]"
+                    className="h-5 px-1.5 text-xs"
                     onClick={() =>
                       setCfg({
                         shaclRules: [
@@ -1054,13 +1054,13 @@ export function PipelineNodeInspector({
                           setCfg({ shaclRules: next })
                         }}
                       >
-                        <SelectTrigger className="h-6 flex-1 font-mono text-[10px]"><SelectValue placeholder="col" /></SelectTrigger>
+                        <SelectTrigger className="h-6 flex-1 font-mono text-xs"><SelectValue placeholder="col" /></SelectTrigger>
                         <SelectContent>
                           {upstreamColumns.map(c => <SelectItem key={c.name} value={c.name}>{c.name}</SelectItem>)}
                           {sr.column && !colNames.includes(sr.column) ? <SelectItem value={sr.column}>{sr.column}</SelectItem> : null}
                         </SelectContent>
                       </Select>
-                      <label className="flex items-center gap-1 text-[9px]">
+                      <label className="flex items-center gap-1 text-xs">
                         <Switch
                           checked={(sr.minCount ?? 0) > 0}
                           onCheckedChange={checked => {
@@ -1078,7 +1078,7 @@ export function PipelineNodeInspector({
                     <div className="grid grid-cols-3 gap-1">
                       <Input
                         type="number"
-                        className="h-5 text-[9px]"
+                        className="h-5 text-xs"
                         placeholder="min"
                         value={sr.minInclusive ?? ''}
                         onChange={e => {
@@ -1089,7 +1089,7 @@ export function PipelineNodeInspector({
                       />
                       <Input
                         type="number"
-                        className="h-5 text-[9px]"
+                        className="h-5 text-xs"
                         placeholder="max"
                         value={sr.maxInclusive ?? ''}
                         onChange={e => {
@@ -1099,7 +1099,7 @@ export function PipelineNodeInspector({
                         }}
                       />
                       <Input
-                        className="h-5 font-mono text-[9px]"
+                        className="h-5 font-mono text-xs"
                         placeholder="regex"
                         value={sr.pattern ?? ''}
                         onChange={e => {
@@ -1114,10 +1114,10 @@ export function PipelineNodeInspector({
               </div>
             </>
           ) : (
-            <p className="rounded border border-border bg-muted/40 p-2 text-[11px] text-muted-foreground">
+            <p className="rounded border border-border bg-muted/40 p-2 text-xs text-muted-foreground">
               {t(
                 'Approved document extractions (PATCH_AND_ACCEPT in OverrideStore) materialize into facts.nq with W3C PROV-O statements when Compile & Apply runs.',
-                '审核通过的文档抽取候选（OverrideStore 中的 PATCH_AND_ACCEPT）会在点击「编译应用」时自动以 W3C PROV-O 三元组物化至 facts.nq。'
+                '审核通过的文档抽取候选（OverrideStore 中的 PATCH_AND_ACCEPT）会在点击「应用到本体」时自动以 W3C PROV-O 三元组物化至 facts.nq。'
               )}
             </p>
           )}
@@ -1127,7 +1127,7 @@ export function PipelineNodeInspector({
       {node.kind === 'llm-extract' || node.kind === 'human-review' ? (
         <div className="space-y-2 rounded border border-border bg-muted/30 p-2">
           <div className="space-y-1">
-            <span className="text-[11px] font-medium text-muted-foreground">{t('Target Class', '目标本体类')}</span>
+            <span className="text-xs font-medium text-muted-foreground">{t('Target Class', '目标本体类')}</span>
             <Select
               value={String(cfg.targetClassIri ?? '__none__')}
               onValueChange={v => setCfg({ targetClassIri: v === '__none__' ? '' : v })}
@@ -1141,7 +1141,7 @@ export function PipelineNodeInspector({
           </div>
           {node.kind === 'llm-extract' ? (
             <label className="space-y-1">
-              <span className="text-[11px] font-medium text-muted-foreground">{t('Extraction hint', '抽取提示')}</span>
+              <span className="text-xs font-medium text-muted-foreground">{t('Extraction hint', '抽取提示')}</span>
               <Input
                 className="h-7 text-xs"
                 value={String(cfg.extractionHint ?? '')}
@@ -1151,14 +1151,14 @@ export function PipelineNodeInspector({
             </label>
           ) : (
             <div className="space-y-2 pt-1">
-              <label className="flex items-center justify-between text-[11px]">
+              <label className="flex items-center justify-between text-xs">
                 <span>{t('Require verbatim quote', '要求原文逐字引述')}</span>
                 <Switch
                   checked={cfg.requireVerbatimQuote !== false}
                   onCheckedChange={checked => setCfg({ requireVerbatimQuote: checked })}
                 />
               </label>
-              <label className="flex items-center justify-between text-[11px]">
+              <label className="flex items-center justify-between text-xs">
                 <span>{t('Auto property shapes', '自动生成属性约束')}</span>
                 <Switch
                   checked={cfg.autoPropertyShapes !== false}

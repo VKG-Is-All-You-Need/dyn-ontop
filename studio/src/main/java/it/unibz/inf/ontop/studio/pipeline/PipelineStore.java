@@ -27,6 +27,7 @@ import java.util.Map;
 /** Persists declarative pipeline definitions and staged Agent drafts under .dyontop/pipelines/. */
 public final class PipelineStore {
     public static final String PIPELINES_DIR = ".dyontop/pipelines";
+    static final String PREVIOUS_SUFFIX = ".pipeline.previous.json";
     public static final String STARTER_ID = "starter-dual-track";
     private static final String PIPELINE_SUFFIX = ".pipeline.json";
     private static final String DRAFT_SUFFIX = ".pipeline.draft.json";
@@ -176,6 +177,26 @@ public final class PipelineStore {
         return root.relativize(target).toString().replace('\\', '/');
     }
 
+    /** Makes a staged draft the pipeline of the project and keeps the version it replaces, so that the user can go back. */
+    public static LoadedPipeline adoptDraft(Path projectRoot, String pipelineId, String draftFile, ObjectMapper mapper) throws Exception {
+        Path root = StudioSourceSupport.projectRoot(projectRoot);
+        Path draft = StudioSourceSupport.projectLocalFile(root, draftFile);
+        PipelineSpec spec = PipelineSpec.fromJson(mapper.readTree(StudioSourceSupport.readProjectBytes(draft, PipelineSpec.MAX_BYTES)), mapper);
+        Path target = pipelinePath(root, pipelineId);
+        String revision = "";
+        if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+            LoadedPipeline current = load(root, pipelineId, mapper);
+            revision = current.revision;
+            if (!current.spec.semanticDigest(mapper).equals(spec.semanticDigest(mapper))) {
+                Files.copy(target, StudioSourceSupport.projectLocalFile(root, PIPELINES_DIR + "/" + pipelineId + PREVIOUS_SUFFIX),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+        LoadedPipeline saved = save(root, spec, revision, mapper);
+        Files.deleteIfExists(draft);
+        return saved;
+    }
+
     public static boolean delete(Path projectRoot, String pipelineId) throws IOException {
         Path root = StudioSourceSupport.projectRoot(projectRoot);
         if (!PipelineSpec.isValidPipelineId(pipelineId)) {
@@ -212,7 +233,7 @@ public final class PipelineStore {
      * and ontology vocabulary without mutating dyontop.json or writing any files to disk.
      */
     public static PipelineSpec synthesizeStarter(Path projectRoot, ObjectMapper mapper) throws Exception {
-        List<SourceDescriptor> sources = SourceManifestStore.listMerged(projectRoot, mapper);
+        List<SourceDescriptor> sources = SourceManifestStore.listData(projectRoot, mapper);
         ObjectNode vocab = StudioSourceSupport.readProjectOntologyVocabulary(projectRoot);
         String primaryClass = vocab.path("classes").size() > 0
                 ? vocab.path("classes").get(0).path("iri").asText("https://example.org/maintenance/Equipment")

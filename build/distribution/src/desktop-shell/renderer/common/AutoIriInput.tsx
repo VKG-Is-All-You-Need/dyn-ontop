@@ -121,9 +121,9 @@ export function AutoIriInput({
       ) : null}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+        <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
           <span>{t('IRI:', '标识:')}</span>
-          <Badge variant="secondary" className="max-w-[240px] truncate font-mono text-[10px]">
+          <Badge variant="secondary" className="max-w-[240px] truncate font-mono text-xs">
             {compactPreview || '—'}
           </Badge>
         </div>
@@ -131,7 +131,7 @@ export function AutoIriInput({
           <CollapsibleTrigger asChild>
             <button
               type="button"
-              className="flex items-center gap-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+              className="flex items-center gap-0.5 text-xs text-muted-foreground hover:text-foreground"
             >
               {customOpen ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
               {t('Custom IRI', '自定义 IRI')}
@@ -145,7 +145,7 @@ export function AutoIriInput({
                 onIriChange(e.target.value)
               }}
               placeholder={`${namespace}${casing === 'PascalCase' ? 'Entity' : 'property'}`}
-              className="h-7 w-72 max-w-full font-mono text-[11px]"
+              className="h-7 w-72 max-w-full font-mono text-xs"
               data-auto-iri-custom={dataTestId || 'default'}
             />
           </CollapsibleContent>

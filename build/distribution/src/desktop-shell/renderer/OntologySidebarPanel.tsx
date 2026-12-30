@@ -19,6 +19,7 @@ import {
   pickGuideText,
   type OntologyPromptGroupId
 } from './ontology-guide-catalog'
+import { OntologyPublishBar } from './common/OntologyPublishBar'
 import {
   copyTextWithFallback,
   insertPromptIntoActiveWorkspaceChat,
@@ -172,6 +173,8 @@ export default function OntologySidebarPanel({
               </Button>
             </div>
 
+            <OntologyPublishBar projectId={activeProject.projectId} projectName={projectName} visible={isVisible} />
+
             <Button
               type="button"
               size="sm"
@@ -197,7 +200,7 @@ export default function OntologySidebarPanel({
                       initialTab: tab
                     })
                   }
-                  className="truncate rounded-md border border-border bg-muted/40 px-1.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="truncate rounded-md border border-border bg-muted/40 px-1.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   {t(en, zh)}
                 </button>
@@ -209,14 +212,14 @@ export default function OntologySidebarPanel({
               className="space-y-2 rounded-lg border border-border bg-card p-2.5"
             >
               {error ? (
-                <p role="alert" className="break-words text-[11px] text-destructive">
+                <p role="alert" className="break-words text-xs text-destructive">
                   {error}
                 </p>
               ) : null}
 
               {overview ? (
                 <>
-                  <div className="space-y-1 border-b border-border pb-2 text-[11px]">
+                  <div className="space-y-1 border-b border-border pb-2 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-muted-foreground">dyontop.json</span>
                       <span className="truncate font-medium text-foreground">
@@ -256,12 +259,12 @@ export default function OntologySidebarPanel({
                     {(overview.services.sparqlRunning || overview.services.actionRunning) ? (
                       <div className="flex flex-wrap gap-1 pt-0.5">
                         {overview.services.sparqlRunning ? (
-                          <span className="rounded bg-muted/60 px-1.5 py-0.5 text-[10px] font-medium text-foreground">
+                          <span className="rounded bg-muted/60 px-1.5 py-0.5 text-xs font-medium text-foreground">
                             {t('SPARQL running', 'SPARQL 运行中')}
                           </span>
                         ) : null}
                         {overview.services.actionRunning ? (
-                          <span className="rounded bg-muted/60 px-1.5 py-0.5 text-[10px] font-medium text-foreground">
+                          <span className="rounded bg-muted/60 px-1.5 py-0.5 text-xs font-medium text-foreground">
                             {t('Action running', 'Action 运行中')}
                           </span>
                         ) : null}
@@ -275,7 +278,7 @@ export default function OntologySidebarPanel({
                         key={role}
                         className="min-w-0 rounded-md border border-border bg-muted/40 px-2 py-1"
                       >
-                        <div className="truncate text-[10px] text-muted-foreground">
+                        <div className="truncate text-xs text-muted-foreground">
                           {t(en, zh)}
                         </div>
                         <div className="text-xs font-semibold tabular-nums text-foreground">
@@ -305,7 +308,7 @@ export default function OntologySidebarPanel({
                         const remaining = Math.max(0, effectiveTotal - preview.length)
                         return (
                           <div key={role} data-ontology-role-group={role} className="space-y-1">
-                            <p className="text-[10px] font-medium text-muted-foreground">
+                            <p className="text-xs font-medium text-muted-foreground">
                               {t(en, zh)}
                             </p>
                             <div className="flex flex-wrap gap-1">
@@ -314,13 +317,13 @@ export default function OntologySidebarPanel({
                                   key={file}
                                   data-ontology-file-chip={file}
                                   title={file}
-                                  className="max-w-full truncate rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-foreground"
+                                  className="max-w-full truncate rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-xs text-foreground"
                                 >
                                   {file}
                                 </span>
                               ))}
                               {remaining > 0 ? (
-                                <span className="rounded px-1 py-0.5 text-[10px] text-muted-foreground">
+                                <span className="rounded px-1 py-0.5 text-xs text-muted-foreground">
                                   +{remaining}
                                 </span>
                               ) : null}
@@ -330,7 +333,7 @@ export default function OntologySidebarPanel({
                       })}
                     </div>
                   ) : (
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       {t(
                         'No ontology or mapping files detected yet.',
                         '当前目录暂未检出本体或映射文件。'
@@ -339,7 +342,7 @@ export default function OntologySidebarPanel({
                   )}
                 </>
               ) : loading ? (
-                <p role="status" className="text-[11px] text-muted-foreground">
+                <p role="status" className="text-xs text-muted-foreground">
                   {t('Scanning project files…', '正在扫描项目文件…')}
                 </p>
               ) : null}
@@ -351,7 +354,7 @@ export default function OntologySidebarPanel({
               <FolderOpen size={13} className="shrink-0 text-muted-foreground" aria-hidden />
               <span>{t('No project selected', '未选中本地项目')}</span>
             </div>
-            <p className="text-[11px] leading-relaxed text-muted-foreground">
+            <p className="text-xs leading-relaxed text-muted-foreground">
               {t(
                 'Select or add a project on this host to inspect its ontology files and open the workbench.',
                 '请在左侧选择或添加当前主机上的项目，以检视本体文件概览并打开工作台。'
@@ -362,8 +365,8 @@ export default function OntologySidebarPanel({
       </section>
 
       <section className="space-y-2.5 p-3">
-        <h3 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-          {t('Workflow Preset Prompts', '协同工作流预设提示词')}
+        <h3 className="text-xs font-semibold text-muted-foreground">
+          {t('Things an agent can do', '可以让智能体做的事')}
         </h3>
         {ONTOLOGY_PROMPT_GROUPS.map((group) => {
           const Icon = GROUP_ICON[group.id]
@@ -378,7 +381,7 @@ export default function OntologySidebarPanel({
                   <Icon size={13} className="shrink-0 text-muted-foreground" aria-hidden />
                   <span className="min-w-0 truncate">{pickGuideText(group.title, chinese)}</span>
                 </div>
-                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                <p className="text-xs leading-relaxed text-muted-foreground">
                   {pickGuideText(group.description, chinese)}
                 </p>
               </div>
@@ -391,18 +394,15 @@ export default function OntologySidebarPanel({
                       key={preset.id}
                       className="space-y-1.5 rounded-md border border-border bg-muted/40 p-2"
                     >
-                      <p className="text-[11px] font-medium text-foreground">
+                      <p className="text-xs font-medium text-foreground">
                         {pickGuideText(preset.title, chinese)}
-                      </p>
-                      <p className="line-clamp-3 text-[11px] leading-relaxed text-muted-foreground">
-                        {promptText}
                       </p>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
                           data-ontology-sidebar-insert={preset.id}
                           onClick={() => void handleInsert(preset.id, promptText)}
-                          className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-card px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-card px-2 text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <CornerDownLeft size={11} aria-hidden />
                           <span>{t('Insert into chat', '填入聊天')}</span>
@@ -411,7 +411,7 @@ export default function OntologySidebarPanel({
                           type="button"
                           data-ontology-sidebar-copy={preset.id}
                           onClick={() => void handleCopy(preset.id, promptText)}
-                          className="inline-flex h-6 items-center gap-1 rounded-md border border-transparent px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="inline-flex h-6 items-center gap-1 rounded-md border border-transparent px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           {activeFeedback === 'copied' ? (
                             <Check size={11} aria-hidden />
@@ -425,7 +425,7 @@ export default function OntologySidebarPanel({
                         <p
                           role="status"
                           data-ontology-sidebar-feedback={activeFeedback}
-                          className="text-[10px] leading-snug text-muted-foreground"
+                          className="text-xs leading-snug text-muted-foreground"
                         >
                           {activeFeedback === 'inserted'
                             ? t('Inserted into chat', '已填入当前聊天输入框')
@@ -449,7 +449,7 @@ export default function OntologySidebarPanel({
       </section>
 
       <section className="p-3 pt-0">
-        <p className="rounded-lg border border-border bg-muted/40 p-2.5 text-[11px] leading-relaxed text-muted-foreground">
+        <p className="rounded-lg border border-border bg-muted/40 p-2.5 text-xs leading-relaxed text-muted-foreground">
           {pickGuideText(ONTOLOGY_GUIDE_GOVERNANCE_NOTE, chinese)}
         </p>
       </section>

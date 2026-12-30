@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useBilingualText } from '../common/use-bilingual-text'
 import { DiffEditor } from '@monaco-editor/react'
 import { Check, FileDiff } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -42,7 +43,7 @@ export function PipelineDiffDrawer({
   acceptingDraft: boolean
   onAcceptDraft: () => Promise<void>
 }): React.JSX.Element {
-  const t = (en: string, zh: string): string => (chinese ? zh : en)
+  const t = useBilingualText(chinese)
   const monacoTheme = useMonacoTheme()
   const [view, setView] = useState<'lenses' | 'obda' | 'shapes' | 'draft'>(
     hasDraft ? 'draft' : 'lenses'

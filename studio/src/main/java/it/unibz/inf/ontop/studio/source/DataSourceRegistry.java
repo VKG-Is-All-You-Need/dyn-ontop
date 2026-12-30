@@ -12,11 +12,12 @@ import java.util.Map;
 
 /** Central Adapter + Registry dispatcher across all four Dynamic Ontop source categories. */
 public final class DataSourceRegistry {
+    private final Path dataDir;
     private final List<DataSourceConnector> connectors;
     private final Map<SourceKind, DataSourceConnector> byKind;
 
     public DataSourceRegistry(Path applicationDataDir) {
-        Path dataDir = applicationDataDir == null ? StudioSourceSupport.defaultDataDirectory() : applicationDataDir;
+        this.dataDir = applicationDataDir == null ? StudioSourceSupport.defaultDataDirectory() : applicationDataDir;
         JdbcRelationalConnector jdbc = new JdbcRelationalConnector(dataDir);
         DuckDbStructuredConnector duckdb = new DuckDbStructuredConnector();
         ExternalKgConnector kg = new ExternalKgConnector();
@@ -75,6 +76,9 @@ public final class DataSourceRegistry {
             }
             case "save": {
                 return SourceManifestStore.save(root, request, this, mapper);
+            }
+            case "usage": {
+                return SourceUsage.report(root, dataDir, mapper);
             }
             case "probe": {
                 SourceDescriptor descriptor = findRequiredSource(root, request);

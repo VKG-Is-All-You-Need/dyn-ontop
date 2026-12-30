@@ -308,7 +308,7 @@ export function ProjectConfiguration({
       >
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold">dyontop.json</h3>
-          <Badge variant="outline" className="text-[10px]">
+          <Badge variant="outline" className="text-xs">
             {t('Zero-Raw-Text Mode', '可视化配置模式')}
           </Badge>
         </div>
@@ -367,7 +367,7 @@ export function ProjectConfiguration({
                     }}
                   >
                     <span className="truncate">{t(en, zh)}</span>
-                    <Badge variant={isBound ? 'secondary' : 'outline'} className="text-[10px]">
+                    <Badge variant={isBound ? 'secondary' : 'outline'} className="text-xs">
                       {isBound ? t('Bound', '已绑定') : t('Unbound', '未绑定')}
                     </Badge>
                   </button>
@@ -377,7 +377,7 @@ export function ProjectConfiguration({
                         type="button"
                         variant="outline"
                         size="sm"
-                        className="h-6 px-2 text-[10px]"
+                        className="h-6 px-2 text-xs"
                         data-config-open-workbench={key}
                         onClick={() => onNavigateToWorkbench(key)}
                       >
@@ -389,7 +389,7 @@ export function ProjectConfiguration({
                       type="button"
                       variant={isSelected ? 'secondary' : 'ghost'}
                       size="sm"
-                      className="h-6 px-2 text-[10px]"
+                      className="h-6 px-2 text-xs"
                       aria-label={t(`Edit ${en}`, `编辑${zh}`)}
                       onClick={() => {
                         setNotice(undefined)
@@ -429,7 +429,7 @@ export function ProjectConfiguration({
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h3 className="text-sm font-semibold">{t(fileMeta[1], fileMeta[2])}</h3>
-                <p className="break-all font-mono text-[11px] text-muted-foreground">{activePath}</p>
+                <p className="break-all font-mono text-xs text-muted-foreground">{activePath}</p>
               </div>
               {VISUAL_ROLE_SET.has(role) && fileMeta[5].length > 0 && onNavigateToWorkbench ? (
                 <Button
@@ -620,7 +620,7 @@ export function ProjectConfiguration({
                       type="button"
                       size="sm"
                       variant="outline"
-                      className="h-6 px-2 text-[11px]"
+                      className="h-6 px-2 text-xs"
                       onClick={() => setContent(serializePropertiesRows([...kvRows, { key: 'new.key', value: '' }]))}
                     >
                       <Plus className="mr-1 size-3" />
@@ -662,7 +662,7 @@ export function ProjectConfiguration({
                       </div>
                     ))}
                     {kvRows.length === 0 ? (
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-xs text-muted-foreground">
                         {t('No deployment keys yet. Click Add Row to configure server properties.', '暂无部署属性，点击「新增条目」添加。')}
                       </p>
                     ) : null}

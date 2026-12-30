@@ -417,7 +417,7 @@ export function ProjectFilePicker({
 
       {uploading ? (
         <div className="space-y-1 rounded border bg-muted/40 px-2 py-1.5" data-file-upload-progress>
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>{t('Uploading in 256 KiB encrypted chunks…', '正在按 256 KiB 分块加密上传…')}</span>
             <span className="font-mono">{progress}%</span>
           </div>
@@ -432,7 +432,7 @@ export function ProjectFilePicker({
         >
           <span className="text-foreground">
             {conflict.message}{' '}
-            <Badge variant="outline" className="ml-1 font-mono text-[10px]">
+            <Badge variant="outline" className="ml-1 font-mono text-xs">
               {conflict.suggestedName}
             </Badge>
           </span>
@@ -472,7 +472,7 @@ export function ProjectFilePicker({
           <CollapsibleTrigger asChild>
             <button
               type="button"
-              className="text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+              className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
               aria-label={label ? t(`Relative path for ${label}`, `${label}的相对路径`) : undefined}
             >
               {manualOpen

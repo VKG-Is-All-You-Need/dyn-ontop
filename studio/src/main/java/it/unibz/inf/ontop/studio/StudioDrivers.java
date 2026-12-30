@@ -103,6 +103,7 @@ final class StudioDrivers implements AutoCloseable {
         for (Spec spec : CATALOG) {
             if (!url.startsWith(spec.prefix) || !driver.isBlank() && !driver.equals(spec.driver)) continue;
             jdbc.setProperty("jdbc.driver", spec.driver);
+            if (spec.id.equals("duckdb")) readOnlyFile(jdbc);
             if (available(spec.driver)) break;
             Loaded existing = loaded.get(spec);
             if (existing != null) return existing.loader;
@@ -110,6 +111,15 @@ final class StudioDrivers implements AutoCloseable {
             return load(spec).loader;
         }
         return StudioDrivers.class.getClassLoader();
+    }
+
+    /** Studio only reads through this connection. DuckDB lets several processes read one file only if none may write. */
+    private static void readOnlyFile(Properties jdbc) {
+        String url = jdbc.getProperty("jdbc.url");
+        String file = url.substring("jdbc:duckdb:".length());
+        if (file.isBlank() || file.startsWith(":") || file.contains(";") || file.contains("?")
+                || !jdbc.getProperty("jdbc.initScript", "").isBlank() || !Files.isRegularFile(Path.of(file))) return;
+        jdbc.setProperty("jdbc.url", url + ";duckdb.read_only=true");
     }
 
     private Loaded load(Spec spec) throws Exception {

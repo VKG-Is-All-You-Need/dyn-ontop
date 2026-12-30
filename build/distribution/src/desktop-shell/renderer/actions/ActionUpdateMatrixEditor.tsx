@@ -217,27 +217,27 @@ export function ActionUpdateMatrixEditor({
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <h4 className="font-mono text-sm font-semibold">{shortIriName(action.actionIri)}</h4>
-            <span className="rounded border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-[10px]">
+            <span className="rounded border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-xs">
               v{action.actionVersion}
             </span>
-            <span className="rounded border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-[10px]">
+            <span className="rounded border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-xs">
               {action.targetMode}
             </span>
             {(action.targetRelation || action.table) ? (
-              <span className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+              <span className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
                 {action.targetRelation || action.table}
               </span>
             ) : null}
           </div>
-          <p className="break-all font-mono text-[11px] text-muted-foreground">
+          <p className="break-all font-mono text-xs text-muted-foreground">
             {action.targetClassIri} · dialect={action.dialect} · source={action.dataSource}
           </p>
         </div>
 
         <div className="flex flex-wrap items-end gap-2">
-          <label className="flex min-w-0 max-w-full flex-col gap-1 text-[11px]">
+          <label className="flex min-w-0 max-w-full flex-col gap-1 text-xs">
             <span className="font-medium text-muted-foreground">
-              {t('Update Properties · Optimistic Concurrency', 'Update Properties · 并发锁策略')}
+              {t('Update Properties · Optimistic Concurrency', '多人同时修改时')}
             </span>
             <div className="relative min-w-0 max-w-full">
               <select
@@ -248,13 +248,13 @@ export function ActionUpdateMatrixEditor({
                 className="h-8 w-full min-w-0 max-w-full appearance-none truncate rounded-md border border-input bg-background pl-2.5 pr-8 font-mono text-xs"
               >
                 <option value="KEY_AND_MODIFIED_ORIGINALS">
-                  {t('Key & Modified Originals (IS NOT DISTINCT FROM)', '键 + 改前原值 (IS NOT DISTINCT FROM)')}
+                  {t('Key & Modified Originals (IS NOT DISTINCT FROM)', '原值变了就不执行（推荐）')}
                 </option>
                 <option value="KEY_AND_ROW_VERSION">
-                  {t('Key & Row Version (row_version = ?)', '键 + 行版本 (row_version = ?)')}
+                  {t('Key & Row Version (row_version = ?)', '用版本号判断')}
                 </option>
                 <option value="KEY_ONLY">
-                  {t('Key Only (Weak concurrency)', '仅主键 (弱并发)')}
+                  {t('Key Only (Weak concurrency)', '直接覆盖（不推荐）')}
                 </option>
               </select>
               <ChevronDown className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
@@ -283,7 +283,7 @@ export function ActionUpdateMatrixEditor({
           <span>
             {t(
               'KEY_ONLY mode does not detect concurrent edits to non-key columns. Prefer KEY_AND_MODIFIED_ORIGINALS or KEY_AND_ROW_VERSION.',
-              'KEY_ONLY 模式无法检测非键列的并发修改；建议切换至 KEY_AND_MODIFIED_ORIGINALS 或 KEY_AND_ROW_VERSION。'
+              '别人刚改过的内容可能被直接覆盖，建议换成“原值变了就不执行”。'
             )}
           </span>
         </div>
@@ -294,11 +294,11 @@ export function ActionUpdateMatrixEditor({
             {action.concurrencyMode === 'KEY_AND_MODIFIED_ORIGINALS'
               ? t(
                   'ANSI NULL-safe column optimistic lock (IS NOT DISTINCT FROM ?) enabled; zero-row conflicts report exact diverged columns.',
-                  '已启用 ANSI 空值安全列级乐观锁（IS NOT DISTINCT FROM ?）；0 行更新时将在同一事务内精确归因冲突列名。'
+                  '如果别人先改了，这次动作会停下，并告诉你是哪一项变了。'
                 )
               : t(
                   'Row-version optimistic lock enabled (version = version + 1).',
-                  '已启用行版本乐观锁（version = version + 1）。'
+                  '如果别人先改了，这次动作会停下。'
                 )}
           </span>
         </div>
@@ -307,15 +307,15 @@ export function ActionUpdateMatrixEditor({
       {/* Interactive Function Guards & Allowed Roles */}
       <div className="grid gap-2.5 sm:grid-cols-2">
         <div className="space-y-1.5 rounded-md border border-border/70 bg-muted/20 p-2 text-xs">
-          <div className="text-[11px] font-medium text-muted-foreground">
-            {t('Precondition Function Guards', '前置函数守卫')}
+          <div className="text-xs font-medium text-muted-foreground">
+            {t('Precondition Function Guards', '执行前检查')}
           </div>
           {guardCandidates.length > 0 ? (
             <div className="flex flex-wrap gap-2">
               {guardCandidates.map(fn => {
                 const checked = guards.includes(fn.id)
                 return (
-                  <label key={fn.id} className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-[11px]">
+                  <label key={fn.id} className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-xs">
                     <Checkbox
                       checked={checked}
                       disabled={!canEdit || busy}
@@ -329,7 +329,7 @@ export function ActionUpdateMatrixEditor({
           ) : guards.length > 0 ? (
             <div className="flex flex-wrap gap-1.5">
               {guards.map(g => (
-                <Badge key={g} variant="outline" className="gap-1 font-mono text-[10px]">
+                <Badge key={g} variant="outline" className="gap-1 font-mono text-xs">
                   {g}
                   {canEdit ? (
                     <button type="button" onClick={() => toggleGuard(g)}>
@@ -340,17 +340,17 @@ export function ActionUpdateMatrixEditor({
               ))}
             </div>
           ) : (
-            <span className="text-[11px] text-muted-foreground">{t('No precondition guards attached.', '暂无前置守卫函数。')}</span>
+            <span className="text-xs text-muted-foreground">{t('No precondition guards attached.', '还没有检查函数。')}</span>
           )}
         </div>
 
         <div className="space-y-1.5 rounded-md border border-border/70 bg-muted/20 p-2 text-xs">
-          <div className="text-[11px] font-medium text-muted-foreground">
-            {t('Allowed Caller Roles', '允许调用角色')}
+          <div className="text-xs font-medium text-muted-foreground">
+            {t('Allowed Caller Roles', '谁可以做')}
           </div>
           <div className="flex flex-wrap items-center gap-1">
             {roles.map(r => (
-              <Badge key={r} variant="secondary" className="gap-1 font-mono text-[10px]">
+              <Badge key={r} variant="secondary" className="gap-1 font-mono text-xs">
                 {r}
                 {canEdit && roles.length > 1 ? (
                   <button
@@ -369,7 +369,7 @@ export function ActionUpdateMatrixEditor({
           {canEdit ? (
             <div className="flex gap-1">
               <Input
-                className="h-6 font-mono text-[10px]"
+                className="h-6 font-mono text-xs"
                 placeholder={t('Add role…', '添加角色名…')}
                 value={newRoleInput}
                 onChange={e => setNewRoleInput(e.target.value)}
@@ -380,7 +380,7 @@ export function ActionUpdateMatrixEditor({
                   }
                 }}
               />
-              <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[10px]" onClick={addRole}>
+              <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-xs" onClick={addRole}>
                 <Plus size={10} />
               </Button>
             </div>
@@ -391,14 +391,14 @@ export function ActionUpdateMatrixEditor({
       {/* Interactive Column Lock Matrix */}
       <div className="overflow-x-auto rounded-md border border-border">
         <table className="w-full border-collapse text-left text-xs">
-          <thead className="border-b border-border bg-muted/50 text-[10px] text-muted-foreground">
+          <thead className="border-b border-border bg-muted/50 text-xs text-muted-foreground">
             <tr>
               <th className="px-2 py-1.5 font-medium">{t('Column', '数据库列')}</th>
-              <th className="px-2 py-1.5 font-medium">{t('Property / Type', '属性 / 类型')}</th>
-              <th className="px-1.5 py-1.5 text-center font-medium">SET</th>
+              <th className="px-2 py-1.5 font-medium">{t('Property / Type', '对应属性')}</th>
+              <th className="px-1.5 py-1.5 text-center font-medium">{t('Set', '修改')}</th>
               <th className="px-1.5 py-1.5 text-center font-medium">{t('Req', '必填')}</th>
-              <th className="px-1.5 py-1.5 text-center font-medium">{t('Lock', '乐观锁')}</th>
-              <th className="px-2 py-1.5 font-medium">{t('Predicate / Param', '谓词 / 快照')}</th>
+              <th className="px-1.5 py-1.5 text-center font-medium">{t('Lock', '防冲突')}</th>
+              <th className="px-2 py-1.5 font-medium">{t('Predicate / Param', '匹配方式')}</th>
               {canEdit ? <th className="w-7 px-1 py-1.5" /> : null}
             </tr>
           </thead>
@@ -409,7 +409,7 @@ export function ActionUpdateMatrixEditor({
               return (
                 <tr key={row.column} className="border-b border-border/60 last:border-0 hover:bg-muted/30">
                   <td className="px-2 py-1.5 align-middle">
-                    <div className="flex flex-wrap items-center gap-1 font-mono text-[11px] font-medium">
+                    <div className="flex flex-wrap items-center gap-1 font-mono text-xs font-medium">
                       <span>{row.column}</span>
                       {row.isTenant ? <Badge variant="outline" className="px-1 py-0 text-[8px]">TENANT</Badge> : null}
                       {row.isKey ? <Badge variant="outline" className="px-1 py-0 text-[8px]">KEY</Badge> : null}
@@ -421,7 +421,7 @@ export function ActionUpdateMatrixEditor({
                       <div className="flex flex-col gap-1">
                         <div className="relative w-full min-w-[12.5rem] max-w-[17.5rem]">
                           <select
-                            className="h-6 w-full appearance-none truncate rounded border border-border bg-background pl-1.5 pr-7 font-mono text-[10px]"
+                            className="h-6 w-full appearance-none truncate rounded border border-border bg-background pl-1.5 pr-7 font-mono text-xs"
                             value={row.propertyIri || ''}
                             onChange={e => updateRow(idx, { propertyIri: e.target.value })}
                           >
@@ -436,7 +436,7 @@ export function ActionUpdateMatrixEditor({
                         </div>
                         <div className="relative w-32">
                           <select
-                            className="h-5 w-full appearance-none truncate rounded border border-border bg-background pl-1.5 pr-6 font-mono text-[9px] text-muted-foreground"
+                            className="h-5 w-full appearance-none truncate rounded border border-border bg-background pl-1.5 pr-6 font-mono text-xs text-muted-foreground"
                             value={row.datatypeIri || ACTION_XSD_DATATYPES[0].value}
                             onChange={e => updateRow(idx, { datatypeIri: e.target.value })}
                           >
@@ -448,14 +448,14 @@ export function ActionUpdateMatrixEditor({
                         </div>
                       </div>
                     ) : (
-                      <span className="font-mono text-[10px] text-muted-foreground">
+                      <span className="font-mono text-xs text-muted-foreground">
                         {row.propertyIri ? shortIriName(row.propertyIri) : '—'}
                       </span>
                     )}
                   </td>
                   <td className="px-1.5 py-1.5 text-center align-middle">
                     {lockedKeyCol ? (
-                      <span className="font-mono text-[10px] text-muted-foreground">
+                      <span className="font-mono text-xs text-muted-foreground">
                         {row.isVersion ? '+1' : '—'}
                       </span>
                     ) : canEdit ? (
@@ -470,14 +470,14 @@ export function ActionUpdateMatrixEditor({
                         />
                       </div>
                     ) : row.updatable ? (
-                      <span className="rounded bg-primary/10 px-1 py-0.5 font-mono text-[9px] font-medium text-primary">SET</span>
+                      <span className="rounded bg-primary/10 px-1 py-0.5 font-mono text-xs font-medium text-primary">SET</span>
                     ) : (
-                      <span className="text-[10px] text-muted-foreground">—</span>
+                      <span className="text-xs text-muted-foreground">—</span>
                     )}
                   </td>
                   <td className="px-1.5 py-1.5 text-center align-middle">
                     {lockedKeyCol || !row.updatable ? (
-                      <span className="text-[10px] text-muted-foreground">—</span>
+                      <span className="text-xs text-muted-foreground">—</span>
                     ) : canEdit ? (
                       <div className="inline-flex items-center justify-center">
                         <Checkbox
@@ -488,12 +488,12 @@ export function ActionUpdateMatrixEditor({
                         />
                       </div>
                     ) : (
-                      <span className="text-[10px]">{row.required ? t('Yes', '是') : t('No', '否')}</span>
+                      <span className="text-xs">{row.required ? t('Yes', '是') : t('No', '否')}</span>
                     )}
                   </td>
                   <td className="px-1.5 py-1.5 text-center align-middle">
                     {lockedKeyCol ? (
-                      <span className="text-[10px] text-muted-foreground">{t('Key', '主键')}</span>
+                      <span className="text-xs text-muted-foreground">{t('Key', '主键')}</span>
                     ) : canEdit ? (
                       <div className="inline-flex items-center justify-center">
                         <Checkbox
@@ -507,11 +507,11 @@ export function ActionUpdateMatrixEditor({
                         />
                       </div>
                     ) : row.originalLocked ? (
-                      <span className="rounded border border-emerald-500/40 bg-emerald-500/10 px-1 py-0.5 text-[9px] font-medium text-emerald-700 dark:text-emerald-300">
+                      <span className="rounded border border-emerald-500/40 bg-emerald-500/10 px-1 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
                         {t('Lock', '已锁')}
                       </span>
                     ) : (
-                      <span className="text-[10px] text-muted-foreground">—</span>
+                      <span className="text-xs text-muted-foreground">—</span>
                     )}
                   </td>
                   <td className="px-2 py-1.5 align-middle">
@@ -519,15 +519,15 @@ export function ActionUpdateMatrixEditor({
                       {isNullSafe ? (
                         <code
                           title="IS NOT DISTINCT FROM ?"
-                          className="w-fit rounded border border-emerald-500/35 bg-emerald-500/10 px-1 py-0.5 font-mono text-[9px] text-emerald-800 dark:text-emerald-200"
+                          className="w-fit rounded border border-emerald-500/35 bg-emerald-500/10 px-1 py-0.5 font-mono text-xs text-emerald-800 dark:text-emerald-200"
                         >
                           {t('NULL-safe', '空值安全')}
                         </code>
                       ) : (
-                        <span className="font-mono text-[10px] text-muted-foreground">= ?</span>
+                        <span className="font-mono text-xs text-muted-foreground">= ?</span>
                       )}
                       {row.derivedParam ? (
-                        <span className="truncate font-mono text-[9px] text-muted-foreground" title={row.derivedParam}>
+                        <span className="truncate font-mono text-xs text-muted-foreground" title={row.derivedParam}>
                           {row.derivedParam}
                         </span>
                       ) : null}
@@ -560,7 +560,7 @@ export function ActionUpdateMatrixEditor({
             {availableAddCols.length > 0 ? (
               <div className="relative">
                 <select
-                  className="h-7 appearance-none truncate rounded border border-border bg-background pl-2 pr-7 font-mono text-[11px]"
+                  className="h-7 appearance-none truncate rounded border border-border bg-background pl-2 pr-7 font-mono text-xs"
                   value=""
                   onChange={e => {
                     if (e.target.value) addColumn(e.target.value)
@@ -575,7 +575,7 @@ export function ActionUpdateMatrixEditor({
               </div>
             ) : null}
             <Input
-              className="h-7 w-40 font-mono text-[11px]"
+              className="h-7 w-40 font-mono text-xs"
               placeholder={t('Custom column…', '自定义列名…')}
               value={newColName}
               onChange={e => setNewColName(e.target.value)}
@@ -599,19 +599,19 @@ export function ActionUpdateMatrixEditor({
             onClick={() => void applyChanges()}
           >
             <Save size={13} />
-            {dirty ? t('Stage Matrix Changes', '应用并暂存矩阵') : t('Matrix Saved', '已同步草稿')}
+            {dirty ? t('Stage Matrix Changes', '保存') : t('Matrix Saved', '已保存')}
           </Button>
         </div>
       ) : null}
 
       <div className="space-y-1">
-        <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
-          <span>{t('Generated Parameterized SQL DML', '已生成参数化 SQL DML')}</span>
-          {dirty ? <Badge variant="outline" className="text-[10px] text-amber-700 dark:text-amber-300">{t('Preview (unsaved)', '预览（待暂存）')}</Badge> : null}
+        <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
+          <span>{t('Generated Parameterized SQL DML', '执行时用的 SQL')}</span>
+          {dirty ? <Badge variant="outline" className="text-xs text-amber-700 dark:text-amber-300">{t('Preview (unsaved)', '未保存')}</Badge> : null}
         </div>
         <pre
           data-action-sql-preview=""
-          className="overflow-x-auto rounded-md border border-border bg-muted/35 p-2.5 font-mono text-[11px] leading-relaxed text-foreground"
+          className="overflow-x-auto rounded-md border border-border bg-muted/35 p-2.5 font-mono text-xs leading-relaxed text-foreground"
         >
           {effectiveSql || t('No SQL template found.', '未检测到 SQL 模板。')}
         </pre>

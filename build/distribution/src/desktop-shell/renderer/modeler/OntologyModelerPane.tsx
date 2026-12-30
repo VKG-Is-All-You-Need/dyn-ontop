@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Bot,
   CheckCircle2,
+  ChevronDown,
   Database,
   Diamond,
   Eye,
@@ -15,8 +16,7 @@ import {
   RotateCcw,
   Search,
   ShieldCheck,
-  TriangleAlert,
-  Upload
+  TriangleAlert
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -28,6 +28,7 @@ import {
   DialogTitle
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { useOntologyDrafts } from '../common/use-ontology-drafts'
 import type { Request } from '../OntologyWorkspace'
 import type { WorkbenchContextCapsule } from '../context-bus/workbench-context-bus'
 import {
@@ -36,6 +37,7 @@ import {
   ensureUniqueIri,
   resolveNamespaceAndPrefix
 } from '../common/AutoIriInput'
+import { useOntologyWorkbenchRoute } from '../ontology-ui-bridge'
 import { ConceptInspector } from './ConceptInspector'
 import { ConceptTBoxCanvas } from './ConceptTBoxCanvas'
 import { ModelerDiffDrawer } from './ModelerDiffDrawer'
@@ -43,6 +45,7 @@ import {
   defaultBaseNamespace,
   diffBadgeClass,
   diffBadgeLabel,
+  autoLayoutConceptScene,
   type ConceptGraphScene,
   type ModelerDiffPayload,
   type ModelerValidationResult,
@@ -56,8 +59,7 @@ export function OntologyModelerPane({
   chinese,
   graphAvailable,
   onSendCapsule,
-  onExploreInstances,
-  onPublished
+  onExploreInstances
 }: {
   projectId: string
   projectName: string
@@ -66,7 +68,6 @@ export function OntologyModelerPane({
   graphAvailable: boolean
   onSendCapsule?: (capsule: WorkbenchContextCapsule, instruction: string) => Promise<void>
   onExploreInstances: (label: string) => void
-  onPublished: () => void
 }): React.JSX.Element {
   const t = useCallback((en: string, zh: string): string => (chinese ? zh : en), [chinese])
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -93,7 +94,7 @@ export function OntologyModelerPane({
   const [validation, setValidation] = useState<ModelerValidationResult | null>(null)
   const [diffPayload, setDiffPayload] = useState<ModelerDiffPayload | null>(null)
   const [diffOpen, setDiffOpen] = useState(false)
-  const [publishOpen, setPublishOpen] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
   const [createMode, setCreateMode] = useState<'class' | 'reified' | 'edge' | 'subclass' | null>(null)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const layoutTimerRef = useRef<number | null>(null)
@@ -123,10 +124,11 @@ export function OntologyModelerPane({
   const loadAll = useCallback(async () => {
     setBusy(true)
     try {
-      const [sceneRes, catRes] = await Promise.all([
-        request('modeler-scene') as unknown as Promise<ConceptGraphScene>,
-        request('modeler-catalog') as unknown as Promise<RelationCatalogPayload>
-      ])
+      // Tables come from the database and take longer; the model does not wait for them.
+      const tables = (request('modeler-catalog') as unknown as Promise<RelationCatalogPayload>).then(result => {
+        if (result.ok) setCatalog(result)
+      })
+      const sceneRes = (await request('modeler-scene')) as unknown as ConceptGraphScene
       if (sceneRes.ok) {
         setScene(sceneRes)
         setLayout(sceneRes.layout ?? {})
@@ -136,9 +138,9 @@ export function OntologyModelerPane({
             : sceneRes.nodes[0]?.iri ?? null
         )
       } else {
-        setNotice({ kind: 'err', text: sceneRes.message ?? t('Could not load ontology TBox.', '无法读取本体概念模型。') })
+        setNotice({ kind: 'err', text: sceneRes.message ?? t('Could not load ontology TBox.', '无法读取本体。') })
       }
-      if (catRes.ok) setCatalog(catRes)
+      void tables
     } finally {
       setBusy(false)
     }
@@ -147,6 +149,31 @@ export function OntologyModelerPane({
   useEffect(() => {
     void loadAll()
   }, [loadAll])
+
+  // Another page can ask for one class to be shown.
+  const route = useOntologyWorkbenchRoute(projectId)
+  const shownRouteRef = useRef(0)
+  useEffect(() => {
+    const iri = route?.focusClass
+    if (!iri || !scene || shownRouteRef.current === route.seq || !scene.nodes.some(node => node.iri === iri)) return
+    shownRouteRef.current = route.seq
+    setSelectedNodeIri(iri)
+    setSelectedEdgeId(null)
+  }, [route, scene])
+
+  // An agent can stage a draft, or the draft can be published, while this page is open.
+  const { drafts, publishedSeq } = useOntologyDrafts(projectId)
+  const seenRef = useRef({ publishedSeq, revision: '' })
+  useEffect(() => {
+    if (!scene || busy) return
+    const revision = drafts?.revision ?? ''
+    const seen = seenRef.current
+    seenRef.current = { publishedSeq, revision }
+    const known = revision.split('|')[0] ?? ''
+    if (seen.publishedSeq !== publishedSeq || (seen.revision !== revision && known !== scene.draftRevision)) {
+      void loadAll()
+    }
+  }, [busy, drafts?.revision, loadAll, publishedSeq, scene])
 
   const applyOps = useCallback(
     async (ops: Record<string, unknown>[]) => {
@@ -160,9 +187,9 @@ export function OntologyModelerPane({
           if (res.nodes.length > 0 && !res.nodes.some(n => n.iri === selectedNodeIri)) {
             setSelectedNodeIri(res.nodes[0].iri)
           }
-          setNotice({ kind: 'ok', text: t('Staged in draft (.dyontop/modeler).', '已暂存至草稿（.dyontop/modeler）。') })
+          setNotice({ kind: 'ok', text: t('Staged in draft (.dyontop/modeler).', '已保存到草稿。') })
         } else {
-          setNotice({ kind: 'err', text: res.message ?? t('Could not stage edit.', '暂存修改失败。') })
+          setNotice({ kind: 'err', text: res.message ?? t('Could not stage edit.', '保存失败。') })
         }
       } finally {
         setBusy(false)
@@ -180,9 +207,9 @@ export function OntologyModelerPane({
         if (res.ok) {
           setScene(res)
           setValidation(null)
-          setNotice({ kind: 'ok', text: t('Raw draft validated and staged.', '源码草稿已校验并暂存。') })
+          setNotice({ kind: 'ok', text: t('Raw draft validated and staged.', '已保存到草稿。') })
         } else {
-          setNotice({ kind: 'err', text: res.message ?? t('Raw draft failed syntax validation.', '源码草稿语法校验未通过。') })
+          setNotice({ kind: 'err', text: res.message ?? t('Raw draft failed syntax validation.', '语法有误，没有保存。') })
         }
       } finally {
         setBusy(false)
@@ -203,7 +230,7 @@ export function OntologyModelerPane({
           text: res.valid
             ? t(
                 `Valid (${res.warningCount} warning(s)${res.onlineValidated ? ', Ontop engine verified' : ''}).`,
-                `校验通过（${res.warningCount} 条警告${res.onlineValidated ? '，已通过 Ontop 实引擎编译' : ''}）。`
+                `检查通过（${res.warningCount} 条警告${res.onlineValidated ? '' : ''}）。`
               )
             : t(
                 `Found ${res.errorCount} error(s) and ${res.warningCount} warning(s).`,
@@ -229,33 +256,6 @@ export function OntologyModelerPane({
     }
   }, [request])
 
-  const handlePublish = useCallback(async () => {
-    if (!scene) return
-    setBusy(true)
-    setNotice(null)
-    try {
-      const res = (await request('modeler-publish', {
-        expectedDraftRevision: scene.draftRevision,
-        expectedBaseDigests: scene.baseDigests
-      })) as unknown as { ok: boolean; code?: string; message?: string; validation?: ModelerValidationResult }
-      setPublishOpen(false)
-      if (res.ok) {
-        setValidation(null)
-        setNotice({ kind: 'ok', text: t('Published atomically with CAS check.', '已完成 CAS 原子发布。') })
-        await loadAll()
-        onPublished()
-      } else {
-        if (res.validation) setValidation(res.validation)
-        setNotice({
-          kind: 'err',
-          text: res.message ?? res.code ?? t('Publish blocked.', '发布已阻止。')
-        })
-      }
-    } finally {
-      setBusy(false)
-    }
-  }, [loadAll, onPublished, request, scene, t])
-
   const handleDiscard = useCallback(async () => {
     setBusy(true)
     setNotice(null)
@@ -263,7 +263,7 @@ export function OntologyModelerPane({
       const res = await request('modeler-discard')
       if (res.ok) {
         setValidation(null)
-        setNotice({ kind: 'ok', text: t('Staged draft discarded.', '已丢弃暂存草稿。') })
+        setNotice({ kind: 'ok', text: t('Staged draft discarded.', '修改已丢弃。') })
         await loadAll()
       }
     } finally {
@@ -271,16 +271,29 @@ export function OntologyModelerPane({
     }
   }, [loadAll, request, t])
 
+  function saveLayoutSoon(next: Record<string, { x: number; y: number }>): void {
+    if (layoutTimerRef.current !== null) window.clearTimeout(layoutTimerRef.current)
+    layoutTimerRef.current = window.setTimeout(() => {
+      layoutTimerRef.current = null
+      void request('modeler-apply-ops', { layout: next }).catch(() => {})
+    }, 600)
+  }
+
   function handleNodeMoved(iri: string, pos: { x: number; y: number }): void {
     setLayout(prev => {
       const next = { ...prev, [iri]: pos }
-      if (layoutTimerRef.current !== null) window.clearTimeout(layoutTimerRef.current)
-      layoutTimerRef.current = window.setTimeout(() => {
-        layoutTimerRef.current = null
-        void request('modeler-apply-ops', { layout: next }).catch(() => {})
-      }, 600)
+      saveLayoutSoon(next)
       return next
     })
+  }
+
+  /** Places every class again and remembers it, so the page looks the same when it is reopened. */
+  function tidyUp(): void {
+    if (!scene) return
+    const next = autoLayoutConceptScene(scene.nodes, scene.edges)
+    setLayout(next)
+    setLayoutSeq(seq => seq + 1)
+    saveLayoutSoon(next)
   }
 
   function handleConnectRequest(sourceIri: string, targetIri: string): void {
@@ -451,80 +464,82 @@ export function OntologyModelerPane({
       <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-card/70 px-3 py-2" data-modeler-toolbar="">
         <Button type="button" size="sm" variant="outline" className="h-7 text-xs" disabled={busy || !scene} data-modeler-add-class="" onClick={() => startCreate('class')}>
           <Plus size={13} />
-          {t('Entity Class', '新建实体类')}
-        </Button>
-        <Button type="button" size="sm" variant="outline" className="h-7 text-xs" disabled={busy || !scene} data-modeler-add-reified="" onClick={() => startCreate('reified')}>
-          <Diamond size={12} />
-          {t('N-ary Relation', '新建多元关系')}
+          {t('New class', '新建类')}
         </Button>
         <Button type="button" size="sm" variant="outline" className="h-7 text-xs" disabled={busy || !scene || (scene.nodes.length < 2)} data-modeler-add-edge="" onClick={() => startCreate('edge')}>
           <Link2 size={13} />
-          {t('Object Relation', '新建对象关系')}
+          {t('New relation', '新建关系')}
         </Button>
-        <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" data-modeler-autolayout="" onClick={() => { setLayout({}); setLayoutSeq(s => s + 1) }}>
-          <LayoutGrid size={13} />
-          {t('Auto Layout', '自动布局')}
-        </Button>
-        <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" data-modeler-toggle-removed="" onClick={() => setShowRemoved(v => !v)}>
-          {showRemoved ? <Eye size={13} /> : <EyeOff size={13} />}
-          {showRemoved ? t('Hide Removed', '隐藏已删项') : t('Show Removed', '显示已删项')}
-        </Button>
-
-        <div className="h-4 w-px bg-border" />
-
         <Button type="button" size="sm" variant="outline" className="h-7 text-xs" disabled={busy || !scene} data-modeler-validate="" onClick={() => void runValidate()}>
           <ShieldCheck size={13} />
-          {t('Validate', '校验 (Ontop + SHACL)')}
+          {t('Check', '检查')}
         </Button>
-        <Button type="button" size="sm" variant="outline" className="h-7 text-xs" disabled={busy || !scene} data-modeler-open-diff="" onClick={() => void openDiff()}>
-          <FileDiff size={13} />
-          {t('Code Diff', '代码 Diff')}
+        <Button type="button" size="sm" variant="outline" className="h-7 text-xs" disabled={!scene} data-modeler-autolayout="" onClick={tidyUp}>
+          <LayoutGrid size={13} />
+          {t('Tidy up', '自动排列')}
         </Button>
-        <Button type="button" size="sm" className="h-7 text-xs" disabled={busy || !scene?.hasDraft} data-modeler-publish="" onClick={() => setPublishOpen(true)}>
-          <Upload size={13} />
-          {t('Publish Draft', '发布草稿')}
+        <Button type="button" size="sm" variant="ghost" className="ml-auto h-7 text-xs" data-modeler-more="" aria-expanded={moreOpen} onClick={() => setMoreOpen(open => !open)}>
+          {t('More', '更多')}
+          <ChevronDown size={13} className={moreOpen ? 'rotate-180' : undefined} />
         </Button>
-        <Button type="button" size="sm" variant="ghost" className="h-7 text-xs text-muted-foreground" disabled={busy || !scene?.hasDraft} data-modeler-discard="" onClick={() => void handleDiscard()}>
-          <RotateCcw size={13} />
-          {t('Discard', '丢弃草稿')}
-        </Button>
-
-        {onSendCapsule ? (
-          <div className="ml-auto flex flex-wrap items-center gap-1">
-            <Button type="button" size="sm" variant="outline" className="h-7 text-[11px]" data-modeler-agent="evolve" onClick={() => void sendModelerCapsule('evolve')}>
-              <Bot size={12} />
-              {t('Evolve Model', '演进本体')}
-            </Button>
-            <Button type="button" size="sm" variant="outline" className="h-7 text-[11px]" data-modeler-agent="mapping" onClick={() => void sendModelerCapsule('mapping')}>
-              <Layers size={12} />
-              {t('Map & IRI', '补全映射')}
-            </Button>
-            <Button type="button" size="sm" variant="outline" className="h-7 text-[11px]" data-modeler-agent="reified" onClick={() => void sendModelerCapsule('reified')}>
-              <GitBranch size={12} />
-              {t('Review N-ary', '审查多元关系')}
-            </Button>
-          </div>
-        ) : null}
       </div>
+      {moreOpen ? (
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-muted/40 px-3 py-2">
+          <Button type="button" size="sm" variant="outline" className="h-7 text-xs" disabled={busy || !scene} data-modeler-add-reified="" onClick={() => startCreate('reified')}>
+            <Diamond size={12} />
+            {t('Relation between 3 or more', '新建多方关系')}
+          </Button>
+          <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" data-modeler-toggle-removed="" onClick={() => setShowRemoved(v => !v)}>
+            {showRemoved ? <EyeOff size={13} /> : <Eye size={13} />}
+            {showRemoved ? t('Hide removed', '隐藏已删除') : t('Show removed', '显示已删除')}
+          </Button>
+          <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" disabled={busy || !scene} data-modeler-open-diff="" onClick={() => void openDiff()}>
+            <FileDiff size={13} />
+            {t('Compare files', '对比文件')}
+          </Button>
+          <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" disabled={busy || !scene?.hasDraft} data-modeler-discard="" onClick={() => void handleDiscard()}>
+            <RotateCcw size={13} />
+            {t('Discard changes', '丢弃本体的修改')}
+          </Button>
+          {onSendCapsule ? (
+            <>
+              <span className="ml-1 inline-flex items-center gap-1 text-xs text-muted-foreground">
+                <Bot size={13} />
+                {t('Ask an agent to', '让智能体')}
+              </span>
+              <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" data-modeler-agent="evolve" onClick={() => void sendModelerCapsule('evolve')}>
+                {t('extend the model', '补充模型')}
+              </Button>
+              <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" data-modeler-agent="mapping" onClick={() => void sendModelerCapsule('mapping')}>
+                <Layers size={12} />
+                {t('connect data', '接上数据')}
+              </Button>
+              <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" data-modeler-agent="reified" onClick={() => void sendModelerCapsule('reified')}>
+                <GitBranch size={12} />
+                {t('review relations', '检查关系')}
+              </Button>
+            </>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Status / Validation Strip */}
       {(notice || scene?.baseConflict || validation) ? (
-        <div className="flex flex-wrap items-center gap-3 border-b border-border bg-muted/35 px-3 py-1.5 text-[11px]" data-modeler-status-bar="">
+        <div className="flex flex-wrap items-center gap-3 border-b border-border bg-muted/35 px-3 py-1.5 text-xs" data-modeler-status-bar="">
           {scene?.baseConflict ? (
             <span className="inline-flex items-center gap-1 font-medium text-destructive">
               <TriangleAlert size={12} />
-              {t('Baseline changed on disk (CAS conflict). Discard draft or reload.', '磁盘基线已变更（CAS 冲突），请先丢弃草稿或重新加载。')}
+              {t('Baseline changed on disk (CAS conflict). Discard draft or reload.', '草稿生成后，文件又被改过。请丢弃草稿后重新生成。')}
             </span>
           ) : null}
-          {scene?.hasDraft && scene.diffSummary ? (
-            <span className="font-mono text-[10px] text-muted-foreground">
-              {t('Draft', '草稿')} · +{scene.diffSummary.added} ~{scene.diffSummary.modified} -{scene.diffSummary.removed} · {scene.topology}
-            </span>
-          ) : (
-            <span className="font-mono text-[10px] text-muted-foreground">
-              {t('Read-only baseline', '只读基线')} · {scene?.topology}
-            </span>
-          )}
+          <span className="text-muted-foreground">
+            {scene?.hasDraft && scene.modifiedRoles.length > 0 && scene.diffSummary
+              ? t(
+                  `Unpublished: ${scene.diffSummary.added} added, ${scene.diffSummary.modified} changed, ${scene.diffSummary.removed} removed`,
+                  `未发布：新增 ${scene.diffSummary.added}，修改 ${scene.diffSummary.modified}，删除 ${scene.diffSummary.removed}`
+                )
+              : t('All published', '全部已发布')}
+          </span>
           {notice ? (
             <span className={`inline-flex items-center gap-1 ${notice.kind === 'err' ? 'text-destructive' : 'text-emerald-700 dark:text-emerald-300'}`}>
               {notice.kind === 'err' ? <TriangleAlert size={12} /> : <CheckCircle2 size={12} />}
@@ -532,8 +547,8 @@ export function OntologyModelerPane({
             </span>
           ) : null}
           {validation && validation.issues.length > 0 ? (
-            <span className="ml-auto max-w-md truncate text-[10px] text-amber-700 dark:text-amber-300" title={validation.issues[0].message}>
-              {validation.issues[0].code}: {validation.issues[0].message}
+            <span className="ml-auto max-w-md truncate text-xs text-amber-700 dark:text-amber-300" title={validation.issues[0].message}>
+              {validation.issues[0].message}
             </span>
           ) : null}
         </div>
@@ -563,25 +578,25 @@ export function OntologyModelerPane({
                 className="h-7 pl-6 text-xs"
                 value={assetFilter}
                 onChange={e => setAssetFilter(e.target.value)}
-                placeholder={t('Filter assets…', '检索概念与映射…')}
+                placeholder={t('Filter assets…', '查找类…')}
               />
             </div>
           </div>
           <div className={isWide ? 'min-h-0 flex-1 space-y-3 overflow-y-auto p-2' : 'grid max-h-44 grid-cols-2 gap-2 overflow-y-auto p-2'}>
             <section className="space-y-1">
-              <div className="px-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                {t('Entity Classes', '实体类')} ({entityNodes.length})
+              <div className="px-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                {t('Entity Classes', '类')} ({entityNodes.length})
               </div>
               {entityNodes.map(node => (
                 <button
                   key={node.iri}
                   type="button"
                   onClick={() => { setSelectedNodeIri(node.iri); setSelectedEdgeId(null) }}
-                  className={`flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-[11px] hover:bg-accent ${selectedNodeIri === node.iri ? 'bg-accent font-medium' : ''}`}
+                  className={`flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-xs hover:bg-accent ${selectedNodeIri === node.iri ? 'bg-accent font-medium' : ''}`}
                 >
                   <span className="truncate flex-1">{node.label}</span>
                   {node.diffStatus !== 'UNCHANGED' ? (
-                    <span className={`rounded border px-1 text-[9px] ${diffBadgeClass(node.diffStatus)}`}>
+                    <span className={`rounded border px-1 text-xs ${diffBadgeClass(node.diffStatus)}`}>
                       {diffBadgeLabel(node.diffStatus, chinese)}
                     </span>
                   ) : null}
@@ -590,20 +605,20 @@ export function OntologyModelerPane({
             </section>
 
             <section className="space-y-1">
-              <div className="px-1 text-[10px] font-semibold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">
-                {t('N-ary Relations', '多元关系类')} ({reifiedNodes.length})
+              <div className="px-1 text-xs font-semibold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">
+                {t('N-ary Relations', '多方关系')} ({reifiedNodes.length})
               </div>
               {reifiedNodes.map(node => (
                 <button
                   key={node.iri}
                   type="button"
                   onClick={() => { setSelectedNodeIri(node.iri); setSelectedEdgeId(null) }}
-                  className={`flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-[11px] hover:bg-accent ${selectedNodeIri === node.iri ? 'bg-accent font-medium' : ''}`}
+                  className={`flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-xs hover:bg-accent ${selectedNodeIri === node.iri ? 'bg-accent font-medium' : ''}`}
                 >
                   <Diamond size={10} className="shrink-0 text-indigo-500" />
                   <span className="truncate flex-1">{node.label}</span>
                   {node.diffStatus !== 'UNCHANGED' ? (
-                    <span className={`rounded border px-1 text-[9px] ${diffBadgeClass(node.diffStatus)}`}>
+                    <span className={`rounded border px-1 text-xs ${diffBadgeClass(node.diffStatus)}`}>
                       {diffBadgeLabel(node.diffStatus, chinese)}
                     </span>
                   ) : null}
@@ -612,22 +627,22 @@ export function OntologyModelerPane({
             </section>
 
             <section className="space-y-1">
-              <div className="px-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                {t('Link Types', '对象关系')} ({scene?.objectProperties.length ?? 0})
+              <div className="px-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                {t('Link Types', '关系')} ({scene?.objectProperties.length ?? 0})
               </div>
               {(scene?.objectProperties ?? []).slice(0, 20).map(prop => (
-                <div key={prop.iri} className="truncate px-2 py-0.5 font-mono text-[10px] text-muted-foreground" title={prop.iri}>
+                <div key={prop.iri} className="truncate px-2 py-0.5 font-mono text-xs text-muted-foreground" title={prop.iri}>
                   {prop.label}
                 </div>
               ))}
             </section>
 
             <section className="space-y-1">
-              <div className="px-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                {t('Tables & Lenses', '物理表与 Lenses')} ({catalog?.relations.length ?? 0})
+              <div className="px-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                {t('Tables & Lenses', '数据表')} ({catalog?.relations.length ?? 0})
               </div>
               {(catalog?.relations ?? []).map(rel => (
-                <div key={rel.id} className="flex items-center gap-1.5 px-2 py-0.5 text-[10px]" title={rel.id}>
+                <div key={rel.id} className="flex items-center gap-1.5 px-2 py-0.5 text-xs" title={rel.id}>
                   {rel.sourceType === 'ONTOP_LENS' ? (
                     <Layers size={10} className="shrink-0 text-sky-600 dark:text-sky-300" />
                   ) : (
@@ -698,15 +713,15 @@ export function OntologyModelerPane({
           <DialogHeader>
             <DialogTitle>
               {createMode === 'reified'
-                ? t('Create N-ary Reified Relation', '新建多元关系类')
+                ? t('Create N-ary Reified Relation', '新建多方关系')
                 : createMode === 'subclass'
                   ? t('Create Inheritance (rdfs:subClassOf)', '新建继承关系')
                   : createMode === 'edge'
-                    ? t('Create Object Relationship', '新建对象关系')
-                    : t('Create Entity Class', '新建实体类')}
+                    ? t('Create Object Relationship', '新建关系')
+                    : t('Create Entity Class', '新建类')}
             </DialogTitle>
             <DialogDescription>
-              {t('Edits are staged inside .dyontop/modeler until you validate and publish.', '变更将暂存至 .dyontop/modeler，经校验确认后原子发布。')}
+              {t('Edits are staged inside .dyontop/modeler until you validate and publish.', '保存后先进草稿，发布后生效。')}
             </DialogDescription>
           </DialogHeader>
           <form className="space-y-3" onSubmit={e => void submitCreate(e)}>
@@ -779,7 +794,7 @@ export function OntologyModelerPane({
                     ? t('Participant A', '参与类 A')
                     : createMode === 'subclass'
                       ? t('Subclass', '子类')
-                      : t('Domain class', '定义域类')}
+                      : t('Domain class', '从哪个类')}
                   <select className="block h-8 w-full rounded border border-border bg-card px-2 text-xs" value={edgeSource} onChange={e => setEdgeSource(e.target.value)}>
                     {(scene?.nodes ?? []).filter(n => n.diffStatus !== 'REMOVED').map(n => (
                       <option key={n.iri} value={n.iri}>{n.label}</option>
@@ -791,7 +806,7 @@ export function OntologyModelerPane({
                     ? t('Participant B', '参与类 B')
                     : createMode === 'subclass'
                       ? t('Superclass', '父类')
-                      : t('Range class', '值域类')}
+                      : t('Range class', '到哪个类')}
                   <select className="block h-8 w-full rounded border border-border bg-card px-2 text-xs" value={edgeTarget} onChange={e => setEdgeTarget(e.target.value)}>
                     {(scene?.nodes ?? []).filter(n => n.diffStatus !== 'REMOVED').map(n => (
                       <option key={n.iri} value={n.iri}>{n.label}</option>
@@ -802,7 +817,7 @@ export function OntologyModelerPane({
             ) : null}
             {createMode === 'edge' ? (
               <label className="block space-y-1 text-xs">
-                {t('Cardinality (OWL + SHACL)', '基数约束')}
+                {t('Cardinality (OWL + SHACL)', '数量限制')}
                 <select className="block h-8 w-full rounded border border-border bg-card px-2 text-xs" value={edgeCard} onChange={e => setEdgeCard(e.target.value)}>
                   <option value="0..*">0..*</option>
                   <option value="0..1">0..1</option>
@@ -814,7 +829,7 @@ export function OntologyModelerPane({
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setCreateMode(null)}>{t('Cancel', '取消')}</Button>
               <Button type="submit" disabled={busy || (createMode !== 'subclass' && !newName.trim())} data-modeler-create-submit="">
-                {t('Stage draft', '暂存草稿')}
+                {t('Save', '保存')}
               </Button>
             </DialogFooter>
           </form>
@@ -844,30 +859,6 @@ export function OntologyModelerPane({
             <Button type="button" variant="outline" onClick={() => setDeleteConfirmOpen(false)}>{t('Cancel', '取消')}</Button>
             <Button type="button" variant="destructive" disabled={busy} onClick={() => void confirmDeleteSelected()}>
               {t('Remove', '确认移除')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* CAS Publish Confirmation Dialog */}
-      <Dialog open={publishOpen} onOpenChange={setPublishOpen}>
-        <DialogContent className="sm:max-w-md" data-modeler-publish-dialog="">
-          <DialogHeader>
-            <DialogTitle>{t('Confirm atomic CAS publish', '确认原子 CAS 发布')}</DialogTitle>
-            <DialogDescription>
-              {t(
-                `Target topology: ${scene?.topology ?? 'FILES'}. Modified documents: ${scene?.modifiedRoles.join(', ') || 'none'}.`,
-                `目标存储拓扑：${scene?.topology ?? 'FILES'}。将原子写入：${scene?.modifiedRoles.join('、') || '无'}。`
-              )}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="rounded-md border border-border bg-muted/40 p-2.5 font-mono text-[10px] text-muted-foreground">
-            draftRevision: {scene?.draftRevision.slice(0, 20)}…
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setPublishOpen(false)}>{t('Cancel', '取消')}</Button>
-            <Button type="button" disabled={busy || scene?.baseConflict} data-modeler-confirm-publish="" onClick={() => void handlePublish()}>
-              {t('Confirm Publish', '确认发布')}
             </Button>
           </DialogFooter>
         </DialogContent>

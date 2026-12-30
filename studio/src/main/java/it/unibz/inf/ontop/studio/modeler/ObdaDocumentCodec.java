@@ -605,6 +605,10 @@ public final class ObdaDocumentCodec {
                         while (i < tpl.length()) {
                             if (i + 1 < tpl.length() && tpl.charAt(i) == '{' && tpl.charAt(i + 1) == '}') {
                                 ImmutableTerm arg = argIdx < lexFn.getTerms().size() ? lexFn.getTerm(argIdx) : null;
+                                // Ontop wraps the column in a cast to text.
+                                if (arg instanceof ImmutableFunctionalTerm) {
+                                    arg = DBTypeConversionFunctionSymbol.uncast((ImmutableFunctionalTerm) arg);
+                                }
                                 argIdx++;
                                 String varName = arg instanceof Variable ? ((Variable) arg).getName() : "v" + argIdx;
                                 sb.append('{').append(varName).append('}');

@@ -116,7 +116,7 @@ public final class SourceManifestStore {
                         : null;
                 String id = "auto-vkg-primary";
                 if (seenIds.add(id)) {
-                    merged.add(new SourceDescriptor(id, "Workspace JDBC", SourceKind.VKG_RELATIONAL,
+                    merged.add(new SourceDescriptor(id, "Project database", SourceKind.VKG_RELATIONAL,
                             "jdbc", true, true, true, jdbc.path("origin").asText("dyontop.json"),
                             config, secretRef, needsAuth ? "auth-required" : "untested"));
                 }
@@ -135,10 +135,7 @@ public final class SourceManifestStore {
         }
 
         // Auto-discover files on disk inside projectRoot.
-        List<String> files = new ArrayList<>();
-        walkFiles(projectRoot, projectRoot, 0, files);
-        Collections.sort(files);
-        for (String rel : files) {
+        for (String rel : projectFiles(projectRoot)) {
             if (coveredPaths.contains(rel)) continue;
             SourceDescriptor discovered = classifyFile(rel, mapper);
             if (discovered != null && seenIds.add(discovered.id())) {
@@ -148,9 +145,70 @@ public final class SourceManifestStore {
         return merged;
     }
 
+    /**
+     * The sources worth showing to people and agents: real data, each once. The model, its settings and README files
+     * describe the project, so an entry generated for one of them is left out even when it was copied into the manifest.
+     */
+    public static List<SourceDescriptor> listData(Path projectRoot, ObjectMapper mapper) throws Exception {
+        Set<String> own = new HashSet<>();
+        boolean hasFactsFile = false;
+        try {
+            JsonNode files = mapper.readTree(StudioSourceSupport.readProjectBytes(
+                    StudioSourceSupport.projectLocalFile(projectRoot, "dyontop.json"), MAX_MANIFEST_BYTES)).path("files");
+            Iterator<Map.Entry<String, JsonNode>> roles = files.fields();
+            while (roles.hasNext()) {
+                Map.Entry<String, JsonNode> role = roles.next();
+                String path = normalizeRel(role.getValue().asText(""));
+                if (path.isBlank()) continue;
+                boolean facts = "facts".equals(role.getKey());
+                hasFactsFile |= facts;
+                Path file = StudioSourceSupport.projectLocalFile(projectRoot, path);
+                if (!facts || Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && Files.size(file) == 0) own.add(path);
+            }
+        } catch (Exception ignored) {
+            // Without a readable project manifest every discovered file is offered.
+        }
+        List<SourceDescriptor> data = new ArrayList<>();
+        for (SourceDescriptor source : listMerged(projectRoot, mapper)) {
+            if (source.id().startsWith("auto-")) {
+                String path = source.config().path("path").asText("");
+                if (own.contains(path) || path.toLowerCase(Locale.ROOT).matches("(.*/)?readme\\.md")
+                        || hasFactsFile && "auto-kg-facts".equals(source.id())
+                        || "auto-vkg-primary".equals(source.id()) && !isRunnableJdbcSource(projectRoot, source)) continue;
+            }
+            data.add(source);
+        }
+        // The project database can also be found as a file; the entry somebody named wins, then the project's own.
+        Map<String, SourceDescriptor> databases = new LinkedHashMap<>();
+        for (SourceDescriptor source : data) {
+            String url = databaseKey(projectRoot, source.config().path("jdbcUrl").asText(""));
+            if (url.isEmpty()) continue;
+            SourceDescriptor known = databases.get(url);
+            if (known == null || databaseRank(source) < databaseRank(known)) databases.put(url, source);
+        }
+        data.removeIf(source -> {
+            String url = databaseKey(projectRoot, source.config().path("jdbcUrl").asText(""));
+            return source.id().startsWith("auto-") && !url.isEmpty() && databases.get(url) != source;
+        });
+        return data;
+    }
+
+    /** The same DuckDB file may be written relative to the project or as an absolute path. */
+    public static String databaseKey(Path projectRoot, String jdbcUrl) {
+        String url = jdbcUrl.strip();
+        String prefix = "jdbc:duckdb:";
+        if (!url.startsWith(prefix)) return url;
+        String file = url.substring(prefix.length()).replaceFirst("\\?.*$", "");
+        return file.isBlank() || file.startsWith(":") ? url : prefix + projectRoot.resolve(file).normalize();
+    }
+
+    private static int databaseRank(SourceDescriptor source) {
+        return !source.id().startsWith("auto-") ? 0 : "auto-vkg-primary".equals(source.id()) ? 1 : 2;
+    }
+
     public static ObjectNode listMergedJson(Path projectRoot, ObjectMapper mapper) throws Exception {
         LoadedManifest manifest = load(projectRoot, mapper);
-        List<SourceDescriptor> merged = listMerged(projectRoot, mapper);
+        List<SourceDescriptor> merged = listData(projectRoot, mapper);
         ObjectNode out = mapper.createObjectNode()
                 .put("ok", true)
                 .put("manifestExists", manifest.exists)
@@ -300,6 +358,7 @@ public final class SourceManifestStore {
             SourceDescriptor descriptor = new SourceDescriptor(
                     item.path("id").asText(""),
                     item.path("label").asText(""),
+                    item.path("description").asText(""),
                     kind,
                     adapter,
                     item.path("enabled").asBoolean(true),
@@ -368,6 +427,23 @@ public final class SourceManifestStore {
         }
     }
 
+    /** Changes when a project file is written again; empty when it cannot be read. */
+    public static String fileVersion(Path projectRoot, String path) {
+        try {
+            Path file = StudioSourceSupport.projectLocalFile(projectRoot, path);
+            return Files.size(file) + ":" + Files.getLastModifiedTime(file).toMillis();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    static List<String> projectFiles(Path projectRoot) {
+        List<String> files = new ArrayList<>();
+        walkFiles(projectRoot, projectRoot, 0, files);
+        Collections.sort(files);
+        return files;
+    }
+
     private static void walkFiles(Path root, Path current, int depth, List<String> out) {
         if (depth > MAX_DISCOVERY_DEPTH || out.size() >= MAX_DISCOVERY_FILES) return;
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(current)) {
@@ -380,7 +456,7 @@ public final class SourceManifestStore {
                 if (out.size() >= MAX_DISCOVERY_FILES) break;
                 String name = entry.getFileName().toString();
                 String lower = name.toLowerCase(Locale.ROOT);
-                if (SKIP_DIRS.contains(lower) || Files.isSymbolicLink(entry)) continue;
+                if (lower.startsWith(".") || SKIP_DIRS.contains(lower) || Files.isSymbolicLink(entry)) continue;
                 Path real;
                 try {
                     real = entry.toRealPath();

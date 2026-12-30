@@ -18,7 +18,7 @@ function ObjectCard({ data, selected }: NodeProps<Card>): React.JSX.Element {
       <Handle type="target" position={Position.Left} isConnectable={false} />
       <div className="truncate text-xs font-medium text-violet-500 dark:text-violet-300">{data.typeLabel}</div>
       <div className="mt-0.5 line-clamp-2 break-words text-[13px] font-semibold leading-[17px]">{data.label}</div>
-      {data.state && <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">{data.state}</span>}
+      {data.state && <span className="mt-0.5 block truncate text-xs text-muted-foreground">{data.state}</span>}
       <Handle type="source" position={Position.Right} isConnectable={false} />
     </div>
   )

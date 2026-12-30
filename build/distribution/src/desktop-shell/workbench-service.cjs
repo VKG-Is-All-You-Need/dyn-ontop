@@ -5,6 +5,10 @@ const { copyFile, lstat, mkdir, mkdtemp, open: openFile, readdir, readFile, real
 const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } = require('node:path');
 const { promisify } = require('node:util');
 const { deploymentKey, launch } = require('./runtime.cjs');
+const { writeProjectFiles } = require('./project-scaffold.cjs');
+const { createClassArchive } = require('./engine-class-archive.cjs');
+const { createReadCache } = require('./read-cache.cjs');
+const { capture, clearTemplateSample, draftStatus, restore, seal } = require('./project-publish.cjs');
 
 const runProcess = promisify(execFile);
 
@@ -47,7 +51,7 @@ const STUDIO_CONFIG_JSON_NAMES = new Set([
   'package.json', 'package-lock.json', 'tsconfig.json'
 ]);
 const STUDIO_CONFIG_JSON_SUFFIXES = [
-  '.pipeline.json', '.pipeline.draft.json',
+  '.pipeline.json', '.pipeline.draft.json', '.pipeline.previous.json', '.extraction.json',
   '.overrides.json',
   '.testsuite.json', '.testsuite.draft.json',
   '.functions.json', '.functions.draft.json',
@@ -498,6 +502,8 @@ async function listProjectFiles(root, projectState = null) {
   };
 }
 
+const QUICK_COMMANDS = new Set(['project-ontology', 'graph', 'object', 'neighbors']);
+
 function createOntologyWorkbenchService({ engine, profile, dataHome, sample, resolveProject, uiHooks = null }) {
   const java = engine ? join(engine, 'runtime', 'bin', process.platform === 'win32' ? 'java.exe' : 'java') : '';
   const launcher = engine ? join(engine, 'workspace-cli.jar') : '';
@@ -508,6 +514,9 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
   const uploads = new Map();
   const rootLocks = new Map();
   let disposed = false;
+  const classArchive = createClassArchive({
+    engine, java, launcher, directory: join(profile, 'engine-data', 'class-archive'), environment: cleanStudioSubprocessEnv
+  });
 
   async function withRootLock(root, fn) {
     const prev = rootLocks.get(root) || Promise.resolve();
@@ -574,7 +583,8 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
         configUpdate: false,
         editing: false,
         applying: false,
-        generation: 0
+        generation: 0,
+        cache: createReadCache(root, shouldSkipProjectDirEntry)
       });
     }
     return projects.get(root);
@@ -592,6 +602,8 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
       session.projects.set(root, {
         root,
         jdbcPassword: undefined,
+        // Marks results read with this session's password, so no other session is served them.
+        credential: '',
         sourceSecrets: new Map(),
         service: null,
         review: null,
@@ -608,6 +620,7 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
     projectState.sparql = null;
     projectState.deployed = null;
     projectState.generation++;
+    projectState.cache.clear();
     for (const session of sessions.values()) {
       const sp = session.projects.get(projectState.root);
       if (!sp) continue;
@@ -617,6 +630,7 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
       sp.review = null;
       if (clearPasswords) {
         sp.jdbcPassword = undefined;
+        sp.credential = '';
         sp.sourceSecrets.clear();
       }
     }
@@ -640,6 +654,7 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
 
   function disposeAll() {
     disposed = true;
+    classArchive.dispose();
     clearInterval(sweepTimer);
     for (const [id, st] of uploads.entries()) disposeUpload(id, st).catch(() => {});
     for (const session of sessions.values()) abortSessionReads(session);
@@ -650,6 +665,7 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
 
   async function invokeProjectSources(execState, input, sourceSecret) {
     const argv = [
+      ...classArchive.normal(),
       `-Ddyontop.home=${engine}`, `-Ddyontop.data=${join(profile, 'engine-data')}`,
       `-Dlogback.configurationFile=${join(engine, 'log', 'logback.xml')}`, '-jar', launcher,
       'workspace', 'project-sources', '--project', execState.root
@@ -679,6 +695,7 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
 
   async function invokeProjectPipeline(execState, input) {
     const argv = [
+      ...classArchive.normal(),
       `-Ddyontop.home=${engine}`, `-Ddyontop.data=${join(profile, 'engine-data')}`,
       `-Dlogback.configurationFile=${join(engine, 'log', 'logback.xml')}`, '-jar', launcher,
       'workspace', 'project-pipeline', '--project', execState.root
@@ -707,6 +724,7 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
 
   async function invokeProjectModeler(execState, input) {
     const argv = [
+      ...classArchive.quick(),
       `-Ddyontop.home=${engine}`, `-Ddyontop.data=${join(profile, 'engine-data')}`,
       `-Dlogback.configurationFile=${join(engine, 'log', 'logback.xml')}`, '-jar', launcher,
       'workspace', 'project-modeler', '--project', execState.root
@@ -735,6 +753,7 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
 
   async function invokeProjectActions(execState, input) {
     const argv = [
+      ...classArchive.quick(),
       `-Ddyontop.home=${engine}`, `-Ddyontop.data=${join(profile, 'engine-data')}`,
       `-Dlogback.configurationFile=${join(engine, 'log', 'logback.xml')}`, '-jar', launcher,
       'workspace', 'project-actions', '--project', execState.root
@@ -761,8 +780,48 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
     }
   }
 
+  /** Publish every staged draft in one step: the ontology first, because functions and Actions refer to it. */
+  async function publishDrafts(root, projectState, sessionProject, input) {
+    const status = await draftStatus(root);
+    if (!status.revision) return { ok: false, code: 'NO_DRAFT', message: 'Nothing is waiting to be published.' };
+    if (typeof input.revision === 'string' && input.revision !== status.revision) {
+      return { ok: false, code: 'STALE_DRAFT_REVISION', message: 'The draft changed. Check it and publish again.' };
+    }
+    const snapshot = await capture(root);
+    const [ontologyRevision, actionsRevision] = status.revision.split('|');
+    const published = [];
+    let failure = null;
+    if (status.ontology) {
+      const result = await invokeProjectModeler(sessionProject, { operation: 'publish', expectedDraftRevision: ontologyRevision });
+      if (result.ok) published.push('ontology');
+      else {
+        const issue = result.validation?.issues?.find(item => item.severity === 'ERROR') ?? result.validation?.issues?.[0];
+        failure = { ...result, ...(issue?.message ? { message: issue.message } : {}), part: 'ontology' };
+      }
+    }
+    if (!failure && status.actionsDraft) {
+      const result = await invokeProjectActions(sessionProject, { operation: 'publish', expectedDraftRevision: actionsRevision });
+      if (result.ok) published.push('actions');
+      else failure = { ...result, part: 'actions' };
+    }
+    if (published.length > 0) {
+      const sampleRemoved = !failure && await clearTemplateSample(root).catch(() => false);
+      await seal(root, snapshot);
+      projectState.config = null;
+      resetProjectRuntime(projectState, { clearPasswords: false });
+      if (!failure) {
+        projectState.lastPublish = snapshot;
+        return { ok: true, published, sampleRemoved, classes: status.classes, functions: status.functions, actions: status.actions };
+      }
+      // Half a publish is hard to reason about, so put the project and its drafts back as they were.
+      await restore(root, snapshot, { rollback: true });
+    }
+    return { ...failure, ok: false };
+  }
+
   async function workspace(execState, command, options = [], service = null, signal, input) {
     const argv = [
+      ...(QUICK_COMMANDS.has(command) ? classArchive.quick() : classArchive.normal()),
       `-Ddyontop.home=${engine}`, `-Ddyontop.data=${join(profile, 'engine-data')}`,
       `-Dlogback.configurationFile=${join(engine, 'log', 'logback.xml')}`, '-jar', launcher,
       'workspace', command, ...(execState.root ? ['--project', execState.root] : []),
@@ -794,7 +853,10 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
   }
 
   async function configuration(projectState, operation, input) {
-    const result = await workspace({ root: projectState.root }, 'project-ontology', [], null, undefined, { ...input, operation });
+    const run = () => workspace({ root: projectState.root }, 'project-ontology', [], null, undefined, { ...input, operation });
+    const result = operation === 'read' || operation === 'read-file'
+      ? await projectState.cache.read('project-ontology', JSON.stringify([operation, input ?? null]), run)
+      : await run();
     if (!result.ok && operation === 'read' && projectState.config) {
       resetProjectRuntime(projectState, { clearPasswords: true });
       projectState.config = null;
@@ -809,6 +871,12 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
       resetProjectRuntime(projectState, { clearPasswords: input.role === 'jdbc' });
     }
     return result;
+  }
+
+  /** Objects come from the project's files and its database, read with this session's password. */
+  function readObjects(projectState, sessionProject, command, options, fresh = false) {
+    return projectState.cache.read(command, JSON.stringify([sessionProject.credential, options]),
+      () => readLatest(sessionProject, command, options), { fresh });
   }
 
   async function readLatest(sessionProject, command, options, service) {
@@ -833,6 +901,7 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
 
     const project = typeof input.projectId === 'string' && resolver?.(input.projectId);
     if (!project) return { ok: false, message: 'Open a local Studio project to use its dynamic ontology.' };
+    classArchive.prepare();
     let root;
     try {
       root = await realpath(project);
@@ -847,6 +916,35 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
 
     const projectState = projectStateFor(root);
     const sessionProject = sessionProjectFor(sessionKey, root);
+
+    if (operation === 'drafts-status') {
+      return { ...await draftStatus(root), canUndo: Boolean(projectState.lastPublish) };
+    }
+    if (['drafts-publish', 'drafts-undo', 'drafts-discard'].includes(operation)) {
+      if (projectState.applying || projectState.configUpdate || projectState.editing) {
+        return { ok: false, message: 'Wait for the project operation to finish.' };
+      }
+      projectState.editing = true;
+      try {
+        if (operation === 'drafts-publish') return await publishDrafts(root, projectState, sessionProject, input);
+        if (operation === 'drafts-discard') {
+          const status = await draftStatus(root);
+          if (status.ontology) await invokeProjectModeler(sessionProject, { operation: 'discard' });
+          if (status.actionsDraft) await invokeProjectActions(sessionProject, { operation: 'discard' });
+          return { ok: true };
+        }
+        if (!projectState.lastPublish) return { ok: false, message: 'There is no recent publish to undo.' };
+        const undone = await restore(root, projectState.lastPublish);
+        if (undone.ok) {
+          projectState.lastPublish = null;
+          projectState.config = null;
+          resetProjectRuntime(projectState, { clearPasswords: false });
+        }
+        return undone;
+      } finally {
+        projectState.editing = false;
+      }
+    }
 
     if (operation === 'upload-project-file-begin') {
       sweepStaleUploads();
@@ -1024,6 +1122,9 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
     if (operation === 'sources-list') {
       return listProjectSourcesFast(root, sessionProject);
     }
+    if (operation === 'source-usage') {
+      return projectState.cache.read(operation, '', () => invokeProjectSources(sessionProject, { operation: 'usage' }));
+    }
     if (operation === 'source-secret') {
       const alias = typeof input.alias === 'string' ? input.alias.trim() : '';
       const secret = input.secret;
@@ -1058,10 +1159,16 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
     if (operation === 'pipeline-draft-read') {
       return readPipelineDraftFast(root, input, sessionProject);
     }
+    if (operation === 'pipeline-restore') {
+      return restorePipelineFast(root, input, sessionProject);
+    }
+    if (operation === 'review-mode') {
+      return reviewMode(root, input);
+    }
     if (operation === 'pipeline-draft-accept') {
       return acceptPipelineDraftFast(root, input, sessionProject);
     }
-    if (['pipeline-compile', 'pipeline-preview', 'pipeline-materialize', 'pipeline-create', 'pipeline-rename', 'pipeline-delete'].includes(operation)) {
+    if (['pipeline-compile', 'pipeline-preview', 'pipeline-materialize', 'pipeline-extraction', 'pipeline-extract', 'pipeline-extraction-remove', 'pipeline-create', 'pipeline-rename', 'pipeline-delete'].includes(operation)) {
       const opName = operation.slice('pipeline-'.length);
       const payload = {
         ...input,
@@ -1078,6 +1185,10 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
       const opName = operation.slice('modeler-'.length);
       const payload = { ...input, operation: opName };
       delete payload.projectId;
+      if (operation === 'modeler-scene' || operation === 'modeler-catalog') {
+        return projectState.cache.read(operation, JSON.stringify([sessionProject.credential, payload]),
+          () => invokeProjectModeler(sessionProject, payload));
+      }
       return invokeProjectModeler(sessionProject, payload);
     }
     if (['modeler-apply-ops', 'modeler-save-raw', 'modeler-publish', 'modeler-discard'].includes(operation)) {
@@ -1090,6 +1201,9 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
         const payload = { ...input, operation: opName };
         delete payload.projectId;
         const result = await invokeProjectModeler(sessionProject, payload);
+        if (operation === 'modeler-apply-ops' || operation === 'modeler-save-raw') {
+          await projectState.cache.keep('modeler-scene', JSON.stringify([sessionProject.credential, { operation: 'scene' }]), result);
+        }
         if (result.ok && operation === 'modeler-publish') {
           projectState.config = null;
           resetProjectRuntime(projectState, { clearPasswords: false });
@@ -1103,6 +1217,10 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
       const opName = operation.slice('actions-'.length);
       const payload = { ...input, operation: opName };
       delete payload.projectId;
+      if (operation === 'actions-scene') {
+        return projectState.cache.read(operation, JSON.stringify([sessionProject.credential, payload]),
+          () => invokeProjectActions(sessionProject, payload));
+      }
       return invokeProjectActions(sessionProject, payload);
     }
     if (['actions-apply-ops', 'actions-load-starter', 'actions-publish', 'actions-discard'].includes(operation)) {
@@ -1115,6 +1233,9 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
         const payload = { ...input, operation: opName };
         delete payload.projectId;
         const result = await invokeProjectActions(sessionProject, payload);
+        if (operation === 'actions-apply-ops' || operation === 'actions-load-starter') {
+          await projectState.cache.keep('actions-scene', JSON.stringify([sessionProject.credential, { operation: 'scene' }]), result);
+        }
         if (result.ok && operation === 'actions-publish') {
           projectState.config = null;
           resetProjectRuntime(projectState, { clearPasswords: false });
@@ -1150,7 +1271,12 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
         ...(typeof input.table === 'string' ? { table: input.table.slice(0, 256) } : {}),
         ...(Number.isInteger(input.limit) ? { limit: Math.max(1, Math.min(input.limit, 50)) } : {})
       };
-      return invokeProjectSources(sessionProject, payload, resolvedSecret);
+      const run = () => invokeProjectSources(sessionProject, payload, resolvedSecret);
+      // Only project files can tell whether they changed; databases and remote endpoints are always read.
+      const path = selected && selected.category !== 'vkg-jdbc' && typeof selected.config?.path === 'string' ? selected.config.path : '';
+      const file = path && operation !== 'source-probe' ? await stat(join(root, path)).catch(() => null) : null;
+      if (!file) return run();
+      return projectState.cache.read(operation, JSON.stringify([payload, file.mtimeMs, file.size]), run, { fresh: input.fresh === true });
     }
 
     if (projectState.applying || projectState.configUpdate || projectState.editing) {
@@ -1199,12 +1325,9 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
                 config: { ...before.config, workspace: destName }, revision: before.revision
               });
             }
-            return await configuration(projectState, 'save-role-file', {
-              role: 'ontology',
-              path: 'ontology/model.ttl',
-              content: '@prefix ex: <https://example.org/model#> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\nex:Asset a owl:Class ;\n    rdfs:label "Asset" .\n',
-              configRevision: before.revision
-            });
+            if (before.configured) return { ok: false, message: 'This project already has an ontology configuration.' };
+            await writeProjectFiles(root);
+            return await configuration(projectState, 'read');
           }
           case 'open': {
             const before = await configuration(projectState, 'read');
@@ -1291,6 +1414,7 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
           return { ok: false, message: 'Enter a valid database password.' };
         }
         sessionProject.jdbcPassword = input.password;
+        sessionProject.credential = randomUUID();
         projectState.sparql?.stop();
         projectState.generation++;
         sessionProject.review = null;
@@ -1298,7 +1422,7 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
       case 'graph': {
         const search = typeof input.search === 'string' ? input.search.trim().slice(0, 256) : '';
         if (search.startsWith('--')) return { ok: false, message: 'Search for an object name or IRI.' };
-        const result = await readLatest(sessionProject, 'graph', search ? ['--search', search] : []);
+        const result = await readObjects(projectState, sessionProject, 'graph', search ? ['--search', search] : [], input.fresh === true);
         return {
           ...result,
           sample: Boolean(sampleWorkspace) && join(root, projectState.config?.config.workspace ?? '') === sampleWorkspace,
@@ -1307,7 +1431,7 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
       }
       case 'object':
       case 'neighbors':
-        return readLatest(sessionProject, operation, ['--class', input.type, '--iri', input.iri]);
+        return readObjects(projectState, sessionProject, operation, ['--class', input.type, '--iri', input.iri]);
       case 'query':
       case 'plan':
         if (typeof input.query !== 'string' || !input.query.trim() || input.query.length > 120000) {
@@ -1466,6 +1590,7 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
           await writeFile(file, JSON.stringify(sessionProject.review), { mode: 0o600, flag: 'wx' });
           const result = await workspace(sessionProject, 'apply', ['--review', file, '--confirm'], sessionProject.service);
           if (result.ok) sessionProject.review = null;
+          projectState.cache.clear();
           return result;
         } finally {
           projectState.applying = false;
@@ -1609,6 +1734,77 @@ async function readSourcesManifestRaw(root) {
   }
 }
 
+/**
+ * What the project itself declares: files that describe it rather than hold data (the model, its settings and an
+ * empty facts file), whether it has a facts file, and the database it reads from.
+ */
+async function projectDeclarations(root) {
+  const own = new Set();
+  const declared = { own, hasFacts: false, database: null };
+  try {
+    const { files = {} } = JSON.parse(await readFile(join(root, 'dyontop.json'), 'utf8'));
+    for (const [role, path] of Object.entries(files)) {
+      if (role !== 'facts' && typeof path === 'string') own.add(normalizeSourceRel(path));
+    }
+    if (typeof files.facts === 'string') {
+      declared.hasFacts = true;
+      const facts = await stat(join(root, files.facts)).catch(() => null);
+      if (facts?.size === 0) own.add(normalizeSourceRel(files.facts));
+    }
+    if (typeof files.jdbc === 'string') declared.database = await declaredDatabase(root, files.jdbc);
+  } catch {
+    // Without a readable manifest every discovered file is offered.
+  }
+  return declared;
+}
+
+async function declaredDatabase(root, settings) {
+  const file = await realpath(join(root, settings));
+  if (!isWithinRoot(root, file)) return null;
+  const text = await readFile(file, 'utf8');
+  const value = key => {
+    const line = text.split(/\r?\n/).find(item => new RegExp(`^\\s*${key.replace('.', '\\.')}\\s*[=:]`).test(item));
+    return line ? line.slice(line.search(/[=:]/) + 1).trim().replace(/\\(.)/g, '$1') : '';
+  };
+  let jdbcUrl = value('jdbc.url');
+  if (!jdbcUrl || SECRET_IN_URL_RE.test(jdbcUrl)) return null;
+  const prefix = 'jdbc:duckdb:';
+  if (jdbcUrl.startsWith(prefix)) {
+    const [path, ...options] = jdbcUrl.slice(prefix.length).split('?');
+    // An in-memory database has nothing to look at.
+    if (!path || path.startsWith(':memory:')) return null;
+    if (!isAbsolute(path)) {
+      const target = resolve(dirname(file), path);
+      if (!isWithinRoot(root, target)) return null;
+      jdbcUrl = [prefix + relativeProjectFile(root, target), ...options].join('?');
+    }
+  }
+  return { jdbcUrl, driver: value('jdbc.driver'), username: value('jdbc.user') };
+}
+
+/** Real data, each once. Generated entries for the project's own files stay out even when copied into the manifest. */
+function onlyData(root, sources, { own, hasFacts }) {
+  const generated = source => String(source.id).startsWith('auto-');
+  const rank = source => (!generated(source) ? 0 : source.id === 'auto-vkg-primary' ? 1 : 2);
+  // The same DuckDB file may be written relative to the project or as an absolute path.
+  const url = source => {
+    const text = typeof source.config?.jdbcUrl === 'string' ? source.config.jdbcUrl.trim() : '';
+    const file = /^jdbc:duckdb:([^:?][^?]*)/.exec(text)?.[1];
+    return file ? `jdbc:duckdb:${resolve(root, file)}` : text;
+  };
+  const data = sources.filter(source => {
+    const path = typeof source.config?.path === 'string' ? normalizeSourceRel(source.config.path) : '';
+    return !generated(source)
+      || !(own.has(path) || basename(path).toLowerCase() === 'readme.md' || (hasFacts && source.id === 'auto-kg-facts'));
+  });
+  const databases = new Map();
+  for (const source of data) {
+    const known = databases.get(url(source));
+    if (url(source) && (!known || rank(source) < rank(known))) databases.set(url(source), source);
+  }
+  return data.filter(source => !generated(source) || !url(source) || databases.get(url(source)) === source);
+}
+
 async function listProjectSourcesFast(root, sessionProject) {
   let manifest;
   try {
@@ -1616,7 +1812,7 @@ async function listProjectSourcesFast(root, sessionProject) {
   } catch (error) {
     return { ok: false, message: error.message };
   }
-  const sources = [];
+  const listed = [];
   const coveredPaths = new Set(manifest.ignoredPaths || []);
   const seenIds = new Set();
   for (const item of manifest.sources) {
@@ -1626,13 +1822,14 @@ async function listProjectSourcesFast(root, sessionProject) {
     if (relPath) coveredPaths.add(relPath);
     if (typeof item.id === 'string') seenIds.add(item.id);
     const alias = item.secretRef && typeof item.secretRef.alias === 'string' ? item.secretRef.alias : '';
-    sources.push({
+    listed.push({
       ...item,
       category,
       autoDiscovered: false,
       pushdownCapable: category === 'vkg-jdbc' || category === 'structured-file',
       origin: 'manifest',
       status: item.status || 'untested',
+      description: typeof item.description === 'string' ? item.description.trim() : '',
       hasSessionSecret: Boolean(alias && sessionProject?.sourceSecrets?.has(alias))
     });
   }
@@ -1667,14 +1864,35 @@ async function listProjectSourcesFast(root, sessionProject) {
     }
   }
   foundFiles.sort((a, b) => a.localeCompare(b));
+  const declared = await projectDeclarations(root);
+  const { database } = declared;
+  if (database && !seenIds.has('auto-vkg-primary')) {
+    const needsPassword = /^jdbc:(?:postgresql|mysql|mariadb|sqlserver):/.test(database.jdbcUrl);
+    listed.push({
+      id: 'auto-vkg-primary',
+      label: 'Project database',
+      category: 'vkg-jdbc',
+      adapter: 'jdbc',
+      enabled: true,
+      autoDiscovered: true,
+      pushdownCapable: true,
+      origin: 'dyontop.json',
+      status: needsPassword ? 'auth-required' : 'untested',
+      config: database,
+      secretRef: needsPassword ? { kind: 'session', alias: 'project-jdbc' } : null,
+      hasSessionSecret: Boolean(sessionProject?.sourceSecrets?.has('project-jdbc') || sessionProject?.jdbcPassword !== undefined)
+    });
+    seenIds.add('auto-vkg-primary');
+  }
   for (const rel of foundFiles) {
     if (coveredPaths.has(rel)) continue;
     const discovered = classifyDiscoveredSource(rel);
     if (discovered && !seenIds.has(discovered.id)) {
       seenIds.add(discovered.id);
-      sources.push({ ...discovered, hasSessionSecret: false });
+      listed.push({ ...discovered, hasSessionSecret: false });
     }
   }
+  const sources = onlyData(root, listed, declared);
 
   const counts = { 'vkg-jdbc': 0, 'structured-file': 0, 'kg-source': 0, 'unstructured-doc': 0 };
   for (const src of sources) {
@@ -1717,6 +1935,7 @@ async function saveProjectSourcesFast(root, input, sessionProject) {
       const adapter = typeof raw.adapter === 'string' ? raw.adapter.trim() : '';
       if (!/^[A-Za-z0-9._:-]{1,128}$/.test(id)) throw new Error('Invalid source id.');
       if (ids.has(id)) throw new Error(`Duplicate source id: ${id}`);
+      const description = typeof raw.description === 'string' ? raw.description.trim() : '';
       if (!label || label.length > 160) throw new Error('Provide a source label up to 160 characters.');
       if (!SOURCE_CATEGORIES.includes(category)) throw new Error(`Unsupported source category: ${category}`);
       if (!/^[a-z0-9-]{2,48}$/.test(adapter)) throw new Error('Invalid source adapter.');
@@ -1746,6 +1965,7 @@ async function saveProjectSourcesFast(root, input, sessionProject) {
       cleanSources.push({
         id,
         label,
+        ...(description ? { description } : {}),
         category,
         adapter,
         enabled: raw.enabled !== false,
@@ -2097,6 +2317,7 @@ async function loadPipelineFast(root, input, sessionProject) {
       pipeline: main.json,
       revision: main.revision,
       synthesized: false,
+      hasPrevious: (await readSafeProjectJson(root, `${PIPELINES_DIR_REL}/${id}${PREVIOUS_SUFFIX}`, PIPELINE_MAX_BYTES)).exists,
       hasDraft: draft.exists,
       draftRevision: draft.revision,
       overrideCount: Array.isArray(ovr.json?.overrides) ? ovr.json.overrides.length : 0,
@@ -2224,6 +2445,47 @@ async function readPipelineDraftFast(root, input, sessionProject) {
       currentRevision: main.ok ? main.revision : '',
       draftRevision: draft.revision
     };
+  } catch (error) {
+    return { ok: false, message: error.message };
+  }
+}
+
+const PREVIOUS_SUFFIX = '.pipeline.previous.json';
+const REVIEW_FILE_REL = '.dyontop/review.json';
+
+/** Go back to the version an agent replaced. Doing it again returns to the newer one. */
+async function restorePipelineFast(root, input, sessionProject) {
+  try {
+    const id = assertSafePipelineId(input.pipelineId || STARTER_PIPELINE_ID);
+    const previousRel = `${PIPELINES_DIR_REL}/${id}${PREVIOUS_SUFFIX}`;
+    const previous = await readSafeProjectJson(root, previousRel, PIPELINE_MAX_BYTES);
+    const current = await readSafeProjectJson(root, `${PIPELINES_DIR_REL}/${id}.pipeline.json`, PIPELINE_MAX_BYTES);
+    if (!previous.exists || !previous.json || !current.exists) throw new Error('There is no earlier version of this pipeline.');
+    const saved = await savePipelineFast(root, { pipeline: previous.json, revision: current.revision }, sessionProject);
+    if (!saved.ok) return saved;
+    await writeFile(join(root, previousRel), current.bytes, { mode: 0o600 });
+    return await loadPipelineFast(root, { pipelineId: id }, sessionProject);
+  } catch (error) {
+    return { ok: false, message: error.message };
+  }
+}
+
+/** Whether results of agents are used right away (the default) or wait for the user. */
+async function reviewMode(root, input) {
+  try {
+    if (typeof input.confirmEach === 'boolean') {
+      await ensureSafePipelinesDir(root);
+      const target = join(root, REVIEW_FILE_REL);
+      const tmp = `${target}.${process.pid}-${Date.now()}.tmp`;
+      try {
+        await writeFile(tmp, JSON.stringify({ schemaVersion: 1, confirmEach: input.confirmEach }, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+        await rename(tmp, target);
+      } finally {
+        await rm(tmp, { force: true }).catch(() => {});
+      }
+    }
+    const saved = await readSafeProjectJson(root, REVIEW_FILE_REL, 4096);
+    return { ok: true, confirmEach: saved.json?.confirmEach === true };
   } catch (error) {
     return { ok: false, message: error.message };
   }

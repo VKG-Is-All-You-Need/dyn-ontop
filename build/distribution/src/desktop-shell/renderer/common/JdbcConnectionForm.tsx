@@ -253,7 +253,7 @@ export function JdbcConnectionForm({
     <div className="space-y-3 rounded-md border bg-muted/20 p-3" data-jdbc-connection-form={dataTestId || 'default'}>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <div className="space-y-1">
-          <label className="text-[11px] font-medium text-muted-foreground">
+          <label className="text-xs font-medium text-muted-foreground">
             {t('Database Dialect', '数据库类型')}
           </label>
           <Select value={dialect} onValueChange={v => handleDialectChange(v as JdbcDialectId)} disabled={disabled}>
@@ -272,7 +272,7 @@ export function JdbcConnectionForm({
         </div>
 
         <div className="space-y-1">
-          <label className="text-[11px] font-medium text-muted-foreground">
+          <label className="text-xs font-medium text-muted-foreground">
             {t('JDBC Driver', 'JDBC 驱动类')}
           </label>
           <Input
@@ -305,7 +305,7 @@ export function JdbcConnectionForm({
           ) : null}
           {!isMemory ? (
             <div className="space-y-1">
-              <label className="text-[11px] font-medium text-muted-foreground">
+              <label className="text-xs font-medium text-muted-foreground">
                 {t('Database File', '数据库文件')}
               </label>
               <ProjectFilePicker
@@ -334,7 +334,7 @@ export function JdbcConnectionForm({
       {dialect !== 'duckdb' && dialect !== 'h2' && dialect !== 'custom' ? (
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
           <div className="space-y-1 sm:col-span-2">
-            <label className="text-[11px] font-medium text-muted-foreground">{t('Host', '主机')}</label>
+            <label className="text-xs font-medium text-muted-foreground">{t('Host', '主机')}</label>
             <Input
               value={serverFields.host}
               disabled={disabled}
@@ -348,7 +348,7 @@ export function JdbcConnectionForm({
             />
           </div>
           <div className="space-y-1">
-            <label className="text-[11px] font-medium text-muted-foreground">{t('Port', '端口')}</label>
+            <label className="text-xs font-medium text-muted-foreground">{t('Port', '端口')}</label>
             <Input
               value={serverFields.port}
               disabled={disabled}
@@ -362,7 +362,7 @@ export function JdbcConnectionForm({
             />
           </div>
           <div className="space-y-1">
-            <label className="text-[11px] font-medium text-muted-foreground">{t('Database', '数据库名')}</label>
+            <label className="text-xs font-medium text-muted-foreground">{t('Database', '数据库名')}</label>
             <Input
               value={serverFields.database}
               disabled={disabled}
@@ -376,7 +376,7 @@ export function JdbcConnectionForm({
             />
           </div>
           <div className="space-y-1 sm:col-span-4">
-            <label className="text-[11px] font-medium text-muted-foreground">
+            <label className="text-xs font-medium text-muted-foreground">
               {t('Connection Parameters (SSL / Schema)', '连接参数（SSL / Schema）')}
             </label>
             <Input
@@ -397,7 +397,7 @@ export function JdbcConnectionForm({
 
       {dialect === 'custom' ? (
         <div className="space-y-1">
-          <label className="text-[11px] font-medium text-muted-foreground">JDBC URL</label>
+          <label className="text-xs font-medium text-muted-foreground">JDBC URL</label>
           <Input
             value={value.jdbcUrl}
             disabled={disabled}
@@ -407,9 +407,9 @@ export function JdbcConnectionForm({
           />
         </div>
       ) : (
-        <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <span>URL:</span>
-          <Badge variant="outline" className="max-w-full truncate font-mono text-[10px]">
+          <Badge variant="outline" className="max-w-full truncate font-mono text-xs">
             {value.jdbcUrl || '—'}
           </Badge>
         </div>
@@ -417,7 +417,7 @@ export function JdbcConnectionForm({
 
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <div className="space-y-1">
-          <label className="text-[11px] font-medium text-muted-foreground">{t('Username', '用户名')}</label>
+          <label className="text-xs font-medium text-muted-foreground">{t('Username', '用户名')}</label>
           <Input
             value={value.username}
             disabled={disabled}
@@ -427,7 +427,7 @@ export function JdbcConnectionForm({
           />
         </div>
         <div className="space-y-1">
-          <label className="text-[11px] font-medium text-muted-foreground">
+          <label className="text-xs font-medium text-muted-foreground">
             {t('Session Password (never saved to disk)', '会话密码（不写入磁盘/ZIP）')}
           </label>
           <div className="flex items-center gap-1.5">
@@ -452,7 +452,7 @@ export function JdbcConnectionForm({
               {t('Apply', '应用')}
             </Button>
           </div>
-          {pwdStatus ? <p className="text-[10px] text-muted-foreground">{pwdStatus}</p> : null}
+          {pwdStatus ? <p className="text-xs text-muted-foreground">{pwdStatus}</p> : null}
         </div>
       </div>
 

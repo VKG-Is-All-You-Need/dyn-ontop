@@ -64,7 +64,7 @@ try {
       filter: path => !path.endsWith('.map') && basename(path) !== '.vite' && !isForbiddenResource(path)
     });
   }
-  for (const script of ['bootstrap.cjs', 'studio-engine-init.cjs', 'workbench-service.cjs', 'workbench-ipc.cjs', 'runtime.cjs']) {
+  for (const script of ['bootstrap.cjs', 'studio-engine-init.cjs', 'workbench-service.cjs', 'project-scaffold.cjs', 'project-publish.cjs', 'read-cache.cjs', 'engine-class-archive.cjs', 'workbench-ipc.cjs', 'runtime.cjs']) {
     await cp(new URL(script, import.meta.url), join(staging, script));
   }
   await writeFile(manifest, JSON.stringify({

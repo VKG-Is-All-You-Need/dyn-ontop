@@ -552,7 +552,7 @@ final class StudioKnowledgeReview {
                 + "FILTER(isIRI(?object) && LCASE(STR(?title)) = ?name) } LIMIT 100";
         for (var row : reader.query(workspace, query, trace)) {
             var matches = existing.get(StudioObjectReader.value(row, 0));
-            // The name is compared again: the engine drops the filter when only one object of the class has a name.
+            // Compared again, as a wrong match would attach the new facts to another object.
             if (matches != null && normalize(StudioObjectReader.value(row, 2)).equals(
                     normalize(candidates.get(StudioObjectReader.value(row, 0)).path("label").asText()))) {
                 matches.add(VALUES.createIRI(StudioObjectReader.value(row, 1)));

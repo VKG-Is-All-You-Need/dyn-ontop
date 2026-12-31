@@ -22,3 +22,4 @@ Dynamic Ontop 保留 Ontop 的 OBDA 查询能力。参考 Palantir Foundry Ontol
 | [项目 Skill、CLI 与 MCP](14-agent-workspace.md) | 项目内接入和解除、图谱探索、业务草稿、Action 预检与回执 |
 | [多源接入与外部图谱](15-mixed-sources.md) | JSON、CSV、文本和 RDF 的接入，来源追踪、Ontop 事实快照与版本 |
 | [Dynamic Ontop Studio 桌面版](16-orca-desktop.md) | 隔离的桌面壳、项目工作区、`dyontop.json` 配置与构建方式 |
+| [Ontop 引擎问题清单](17-ontop-issues.md) | 开发中发现的 Ontop 自身问题、修复状态和最小例子 |

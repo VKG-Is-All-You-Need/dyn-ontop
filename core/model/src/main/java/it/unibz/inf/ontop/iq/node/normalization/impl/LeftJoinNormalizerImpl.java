@@ -298,14 +298,20 @@ public class LeftJoinNormalizerImpl implements LeftJoinNormalizer {
             @Override
             public Optional<State<UnaryOperatorNode, LeftJoinSubTree>> transformConstruction(UnaryIQTree tree, ConstructionNode constructionNode, IQTree rightGrandChild) {
                 Substitution<ImmutableTerm> rightSubstitution = constructionNode.getSubstitution();
-                if (rightGrandChild instanceof TrueNode) {
-                    Substitution<ImmutableTerm> liftableSubstitution = subTree.ljCondition()
-                            .map(c -> rightSubstitution.<ImmutableTerm>transform(t -> termFactory.getIfElseNull(c, t)))
-                            .orElse(rightSubstitution);
+                ImmutableSet<Variable> leftVariables = subTree.leftChild().getVariables();
 
+                if (rightGrandChild instanceof TrueNode) {
+                    // The condition must not use the variables defined by the substitution that is lifted
+                    Optional<ImmutableExpression> condition = applyToLJCondition(rightSubstitution, leftVariables);
+                    Substitution<ImmutableTerm> rightSpecificSubstitution = rightSubstitution.removeFromDomain(leftVariables);
+                    Substitution<ImmutableTerm> liftableSubstitution = condition
+                            .map(c -> rightSpecificSubstitution.<ImmutableTerm>transform(t -> termFactory.getIfElseNull(c, t)))
+                            .orElse(rightSpecificSubstitution);
+
+                    // The condition is now in the substitution
                     return Optional.of(state.lift(
                             createConstructionNode(subTree, liftableSubstitution),
-                            subTree.replaceRight(rightGrandChild)));
+                            subTree.replaceRight(Optional.empty(), rightGrandChild)));
                 }
 
                 if (rightSubstitution.isEmpty()) {
@@ -333,12 +339,7 @@ public class LeftJoinNormalizerImpl implements LeftJoinNormalizer {
                             constructionNode.getChildVariables(),
                             rightGrandChild);
 
-                ImmutableSet<Variable> leftVariables = subTree.leftChild().getVariables();
-                Optional<ImmutableExpression> notOptimizedLJCondition = termFactory.getConjunction(
-                        subTree.ljCondition().map(selectedSubstitution::apply),
-                        selectedSubstitution.builder()
-                                .restrictDomainTo(leftVariables)
-                                .toStream(termFactory::getStrictEquality));
+                Optional<ImmutableExpression> notOptimizedLJCondition = applyToLJCondition(selectedSubstitution, leftVariables);
 
                 LiftableRightSubtree liftableRightSubtree = getLiftableRightSubtree(provenanceVariable, rightGrandChild, selectedSubstitution, leftVariables);
 
@@ -346,6 +347,18 @@ public class LeftJoinNormalizerImpl implements LeftJoinNormalizer {
                 return Optional.of(state.lift(
                         createConstructionNode(subTree, liftableRightSubtree.getLiftableSubstitution()),
                         subTree.replaceRight(notOptimizedLJCondition, liftableRightSubtree.getRightTree())));
+            }
+
+            /**
+             * Applies the substitution of the right child to the LJ condition.
+             * The entries about variables of the left child become equalities.
+             */
+            private Optional<ImmutableExpression> applyToLJCondition(Substitution<ImmutableTerm> rightSubstitution, ImmutableSet<Variable> leftVariables) {
+                return termFactory.getConjunction(
+                        subTree.ljCondition().map(rightSubstitution::apply),
+                        rightSubstitution.builder()
+                                .restrictDomainTo(leftVariables)
+                                .toStream(termFactory::getStrictEquality));
             }
 
             @Override

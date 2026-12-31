@@ -1873,6 +1873,69 @@ public class NormalizationTest {
         normalizeAndCompare(IQ_FACTORY.createIQ(projectionAtom, tree), IQ_FACTORY.createIQ(projectionAtom, expectedTree));
     }
 
+    /**
+     * The LJ condition uses a variable that is replaced by a constant when the right child is lifted.
+     */
+    @Test
+    public void testLeftJoinConstantRightChildWithCondition() {
+        DBConstant name = TERM_FACTORY.getDBStringConstant("Geometry");
+        DBConstant expectedName = TERM_FACTORY.getDBStringConstant("x");
+
+        DistinctVariableOnlyDataAtom projectionAtom = ATOM_FACTORY.getDistinctVariableOnlyDataAtom(ANS1_AR2_PREDICATE, A, C);
+
+        IQTree leftChild = createExtensionalDataNode(TABLE1_AR2, ImmutableList.of(A, B));
+        IQTree rightChild = IQ_FACTORY.createUnaryIQTree(
+                IQ_FACTORY.createConstructionNode(ImmutableSet.of(C), SUBSTITUTION_FACTORY.getSubstitution(C, name)),
+                IQ_FACTORY.createTrueNode());
+
+        IQTree tree = IQ_FACTORY.createUnaryIQTree(
+                IQ_FACTORY.createConstructionNode(ImmutableSet.of(A, C)),
+                IQ_FACTORY.createBinaryNonCommutativeIQTree(
+                        IQ_FACTORY.createLeftJoinNode(TERM_FACTORY.getStrictEquality(TERM_FACTORY.getDBLower(C), expectedName)),
+                        leftChild, rightChild));
+
+        IQTree expectedTree = IQ_FACTORY.createUnaryIQTree(
+                IQ_FACTORY.createConstructionNode(ImmutableSet.of(A, C), SUBSTITUTION_FACTORY.getSubstitution(C,
+                        TERM_FACTORY.getIfElseNull(
+                                TERM_FACTORY.getStrictEquality(TERM_FACTORY.getDBLower(name), expectedName), name))),
+                IQ_FACTORY.createExtensionalDataNode(TABLE1_AR2, ImmutableMap.of(0, A)));
+
+        normalizeAndCompare(IQ_FACTORY.createIQ(projectionAtom, tree), IQ_FACTORY.createIQ(projectionAtom, expectedTree));
+    }
+
+    /**
+     * Same as above, but the right child also provides a constant for a variable of the left child.
+     */
+    @Test
+    public void testLeftJoinConstantRightChildSharedVariable() {
+        DBConstant name = TERM_FACTORY.getDBStringConstant("Geometry");
+        DBConstant expectedName = TERM_FACTORY.getDBStringConstant("x");
+
+        DistinctVariableOnlyDataAtom projectionAtom = ATOM_FACTORY.getDistinctVariableOnlyDataAtom(ANS1_AR2_PREDICATE, A, C);
+
+        IQTree leftChild = createExtensionalDataNode(TABLE1_AR2, ImmutableList.of(A, B));
+        IQTree rightChild = IQ_FACTORY.createUnaryIQTree(
+                IQ_FACTORY.createConstructionNode(ImmutableSet.of(A, C), SUBSTITUTION_FACTORY.getSubstitution(A, ONE, C, name)),
+                IQ_FACTORY.createTrueNode());
+
+        IQTree tree = IQ_FACTORY.createUnaryIQTree(
+                IQ_FACTORY.createConstructionNode(ImmutableSet.of(A, C)),
+                IQ_FACTORY.createBinaryNonCommutativeIQTree(
+                        IQ_FACTORY.createLeftJoinNode(TERM_FACTORY.getStrictEquality(TERM_FACTORY.getDBLower(C), expectedName)),
+                        leftChild, rightChild));
+
+        IQTree expectedTree = IQ_FACTORY.createUnaryIQTree(
+                IQ_FACTORY.createConstructionNode(ImmutableSet.of(A, C), SUBSTITUTION_FACTORY.getSubstitution(C,
+                        TERM_FACTORY.getIfElseNull(
+                                TERM_FACTORY.getConjunction(
+                                        TERM_FACTORY.getStrictEquality(TERM_FACTORY.getDBLower(name), expectedName),
+                                        TERM_FACTORY.getStrictEquality(A, ONE)),
+                                name))),
+                IQ_FACTORY.createExtensionalDataNode(TABLE1_AR2, ImmutableMap.of(0, A)));
+
+        normalizeAndCompare(IQ_FACTORY.createIQ(projectionAtom, tree), IQ_FACTORY.createIQ(projectionAtom, expectedTree));
+    }
+
     @Test
     public void testJoinDistinct1() {
         DistinctVariableOnlyDataAtom projectionAtom = ATOM_FACTORY.getDistinctVariableOnlyDataAtom(ANS1_AR3_PREDICATE, A, B, C);

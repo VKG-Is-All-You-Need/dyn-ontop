@@ -3892,6 +3892,39 @@ public class NormalizationTest {
         assertEquals(expectedIQ, normalizedIQ);
     }
 
+    /**
+     * There is no row for a group without any match, also when the grouping variable has only one possible value.
+     */
+    @Test
+    public void testAggregationWithGroundGroupingVariable() {
+        var projectionAtom = ATOM_FACTORY.getDistinctVariableOnlyDataAtom(ATOM_FACTORY.getRDFAnswerPredicate(2), ImmutableList.of(A, C));
+        var value = TERM_FACTORY.getDBStringConstant("one");
+
+        var aggregationTree = IQ_FACTORY.createUnaryIQTree(
+                IQ_FACTORY.createAggregationNode(ImmutableSet.of(A), SUBSTITUTION_FACTORY.getSubstitution(C, TERM_FACTORY.getDBCount(false))),
+                IQ_FACTORY.createExtensionalDataNode(UUID_TABLE1_AR3, ImmutableMap.of(0, A, 1, B)));
+
+        var initialIQ = IQ_FACTORY.createIQ(projectionAtom,
+                IQ_FACTORY.createUnaryIQTree(
+                        IQ_FACTORY.createFilterNode(TERM_FACTORY.getStrictEquality(A, value)),
+                        aggregationTree));
+
+        var sample = TERM_FACTORY.getVariable("aggv");
+        var expectedIQ = IQ_FACTORY.createIQ(projectionAtom,
+                IQ_FACTORY.createUnaryIQTree(
+                        IQ_FACTORY.createConstructionNode(projectionAtom.getVariables(), SUBSTITUTION_FACTORY.getSubstitution(A, value)),
+                        IQ_FACTORY.createUnaryIQTree(
+                                IQ_FACTORY.createFilterNode(TERM_FACTORY.getDBIsNotNull(sample)),
+                                IQ_FACTORY.createUnaryIQTree(
+                                        IQ_FACTORY.createAggregationNode(ImmutableSet.of(), SUBSTITUTION_FACTORY.getSubstitution(
+                                                C, TERM_FACTORY.getDBCount(false),
+                                                sample, TERM_FACTORY.getDBSample(TERM_FACTORY.getDBIntegerConstant(1),
+                                                        TYPE_FACTORY.getDBTypeFactory().getDBLargeIntegerType()))),
+                                        IQ_FACTORY.createExtensionalDataNode(UUID_TABLE1_AR3, ImmutableMap.of(0, value))))));
+
+        normalizeAndCompare(initialIQ, expectedIQ);
+    }
+
     private ImmutableFunctionalTerm createNonInjectiveFunctionalTerm(Variable stringV1, Variable stringV2) {
         return TERM_FACTORY.getNullRejectingDBConcatFunctionalTerm(ImmutableList.of(stringV1, stringV2));
     }

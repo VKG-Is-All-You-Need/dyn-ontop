@@ -24,7 +24,9 @@ public class DuckDBSelectFromWhereSerializer extends DefaultSelectFromWhereSeria
         super(new DefaultSQLTermSerializer(termFactory) {
             @Override
             protected String serializeDatetimeConstant(String datetime, DBTermType dbType) {
-                return String.format("TIMESTAMP %s", serializeStringConstant(datetime));
+                // A timestamp would turn the dates it is united with into timestamps
+                return String.format(dbType.getCategory() == DBTermType.Category.DATE ? "DATE %s" : "TIMESTAMP %s",
+                        serializeStringConstant(datetime));
             }
         }, settings);
     }

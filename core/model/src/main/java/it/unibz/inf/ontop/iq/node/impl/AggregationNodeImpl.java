@@ -88,12 +88,28 @@ public class AggregationNodeImpl extends ExtendedProjectionNodeImpl implements A
 
             IQTree newChild = result.getDownPropagation().propagate(child);
 
-            Substitution<ImmutableTerm> newSubstitution = result.getSubstitution();
+            Substitution<ImmutableFunctionalTerm> newSubstitution = result.getSubstitution()
+                    .transform(t -> (ImmutableFunctionalTerm) t);
+            ImmutableSet<Variable> newGroupingVariables = Sets.difference(
+                    dp.getResultingProjectedVariables(), newSubstitution.getDomain()).immutableCopy();
+
+            // Without any grouping variable left, an aggregation returns one row even when nothing matches,
+            // while the initial one has no group then. Such a row has no sample (see AggregationNormalizerImpl).
+            Optional<Variable> sampleVariable = newGroupingVariables.isEmpty() && !groupingVariables.isEmpty()
+                    ? Optional.of(dp.getVariableGenerator().generateNewVariable("aggv"))
+                    : Optional.empty();
+
             AggregationNode projectionNode = iqFactory.createAggregationNode(
-                    Sets.difference(dp.getResultingProjectedVariables(), newSubstitution.getDomain()).immutableCopy(),
-                    newSubstitution.transform(t -> (ImmutableFunctionalTerm) t));
+                    newGroupingVariables,
+                    sampleVariable
+                            .map(v -> substitutionFactory.union(newSubstitution, substitutionFactory.getSubstitution(v,
+                                    termFactory.getDBSample(termFactory.getDBIntegerConstant(1),
+                                            termFactory.getTypeFactory().getDBTypeFactory().getDBLargeIntegerType()))))
+                            .orElse(newSubstitution));
 
             IQTree newSubTree = iqTreeTools.unaryIQTreeBuilder()
+                    .append(sampleVariable.map(v -> iqFactory.createConstructionNode(dp.getResultingProjectedVariables())))
+                    .append(sampleVariable.map(v -> iqFactory.createFilterNode(termFactory.getDBIsNotNull(v))))
                     .append(projectionNode)
                     .append(iqTreeTools.createOptionalFilterNode(result.getOptionalFilter()))
                     .build(newChild);

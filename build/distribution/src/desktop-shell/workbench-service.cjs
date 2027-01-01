@@ -1,12 +1,15 @@
 const { createHash, randomUUID } = require('node:crypto');
 const { execFile } = require('node:child_process');
-const { existsSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
 const { copyFile, lstat, mkdir, mkdtemp, open: openFile, readdir, readFile, realpath, rename, rm, stat, writeFile } = require('node:fs/promises');
 const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } = require('node:path');
 const { promisify } = require('node:util');
+const { createServer } = require('node:net');
+const { networkInterfaces } = require('node:os');
 const { deploymentKey, launch } = require('./runtime.cjs');
 const { writeProjectFiles } = require('./project-scaffold.cjs');
 const { createClassArchive } = require('./engine-class-archive.cjs');
+const { createEngineServers, EngineUnavailable } = require('./engine-server.cjs');
 const { createReadCache } = require('./read-cache.cjs');
 const { capture, clearTemplateSample, draftStatus, restore, seal } = require('./project-publish.cjs');
 
@@ -21,6 +24,8 @@ const LIST_MAX_ROLE_FILES = 200;
 const LIST_MAX_SCANNED_FILES = 2000;
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
 const MAX_RAW_CHUNK_BYTES = 384 * 1024;
+const TRIPLES_FOLDER = '.dyontop/exports';
+const TRIPLES_TIMEOUT_MS = 2 * 60 * 60 * 1000;
 const CLIENT_UPLOAD_CHUNK_BYTES = 256 * 1024;
 const MAX_CONCURRENT_UPLOADS_PER_ROOT = 3;
 const UPLOAD_STALE_MS = 5 * 60 * 1000;
@@ -37,15 +42,16 @@ const UPLOAD_DENIED_EXTS = new Set([
   '.sh', '.bat', '.cmd', '.ps1', '.exe', '.jar', '.war'
 ]);
 const WINDOWS_RESERVED_BASENAME_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i;
-const PROTECTED_UPLOAD_NAMES = new Set(['dyontop.json', 'dyontop-sources.json']);
+const PROTECTED_UPLOAD_NAMES = new Set(['dyontop.json', 'dyontop-sources.json', 'dyontop-questions.json']);
 const MANIFEST_MAX_BYTES = 16384;
 const SOURCES_MANIFEST = 'dyontop-sources.json';
+const QUESTIONS_FILE = 'dyontop-questions.json';
 const SOURCES_MANIFEST_MAX_BYTES = 65536;
 const FORBIDDEN_SECRET_KEY_RE = /(?:password|passwd|pwd|secret|token|apikey|api_key|hmac|credential|private_key)/i;
 const SECRET_IN_URL_RE = /[?&;](?:password|pwd|sslpassword|token)=|\/\/[^/?#;]*@/i;
 const SOURCE_CATEGORIES = ['vkg-jdbc', 'structured-file', 'kg-source', 'unstructured-doc'];
 const STUDIO_CONFIG_JSON_NAMES = new Set([
-  'dyontop.json', 'dyontop-sources.json', 'lenses.json', 'business.json',
+  'dyontop.json', 'dyontop-sources.json', 'dyontop-questions.json', 'lenses.json', 'business.json',
   'functions.json', 'testsuite.json', 'workflows.json', 'identities.json',
   'pipelines.json', 'overrides.json', 'session.json',
   'package.json', 'package-lock.json', 'tsconfig.json'
@@ -502,6 +508,7 @@ async function listProjectFiles(root, projectState = null) {
   };
 }
 
+const ENGINE_COMMANDS = new Set(['project-ontology', 'graph', 'object', 'neighbors', 'query', 'plan', 'questions', 'question-save', 'portal-files']);
 const QUICK_COMMANDS = new Set(['project-ontology', 'graph', 'object', 'neighbors']);
 
 function createOntologyWorkbenchService({ engine, profile, dataHome, sample, resolveProject, uiHooks = null }) {
@@ -517,6 +524,25 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
   const classArchive = createClassArchive({
     engine, java, launcher, directory: join(profile, 'engine-data', 'class-archive'), environment: cleanStudioSubprocessEnv
   });
+  const engines = createEngineServers({
+    java,
+    environment: cleanStudioSubprocessEnv,
+    args: root => [
+      ...classArchive.normal(), '-XX:+UseSerialGC', '-XX:MinHeapFreeRatio=10', '-XX:MaxHeapFreeRatio=20',
+      `-Ddyontop.home=${engine}`, `-Ddyontop.data=${join(profile, 'engine-data')}`,
+      `-Dlogback.configurationFile=${join(engine, 'log', 'logback.xml')}`, '-jar', launcher,
+      'workspace', 'serve', '--project', root
+    ]
+  });
+
+  /** Uses the project's running engine. Only when that cannot start does the command get a process of its own. */
+  async function onEngine(session, command, request, alone, failure) {
+    try {
+      return await engines.call({ credential: '', ...session }, command, request);
+    } catch (error) {
+      return error instanceof EngineUnavailable ? alone() : { ok: false, message: failure };
+    }
+  }
 
   async function withRootLock(root, fn) {
     const prev = rootLocks.get(root) || Promise.resolve();
@@ -571,12 +597,56 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
     }
   }
 
+  const passwordFile = join(profile, 'engine-data', 'source-passwords.json');
+
+  function rememberedPasswords() {
+    try {
+      return JSON.parse(readFileSync(passwordFile, 'utf8'));
+    } catch {
+      return {};
+    }
+  }
+
+  /** Sessions that know the same passwords share results and a running engine; others never do. */
+  function markCredential(sp) {
+    const known = [sp.jdbcPassword ?? null, [...sp.sourceSecrets].sort(([a], [b]) => (a < b ? -1 : 1))];
+    sp.credential = sp.jdbcPassword === undefined && sp.sourceSecrets.size === 0 ? '' : createHash('sha256').update(JSON.stringify(known)).digest('hex');
+  }
+
+  function recallPasswords(sp) {
+    for (const [alias, secret] of Object.entries(rememberedPasswords()[sp.root] ?? {})) {
+      if (typeof secret === 'string') sp.sourceSecrets.set(alias, secret);
+    }
+    markCredential(sp);
+  }
+
+  /** Keeps a password in Studio's own folder, readable by this user only. It never goes into a project. */
+  async function rememberPassword(root, alias, secret) {
+    const all = rememberedPasswords();
+    const own = { ...all[root] };
+    if (secret) own[alias] = secret;
+    else if (alias in own) delete own[alias];
+    else return;
+    all[root] = own;
+    if (Object.keys(own).length === 0) delete all[root];
+    await mkdir(dirname(passwordFile), { recursive: true, mode: 0o700 });
+    const partial = `${passwordFile}.${randomUUID()}.part`;
+    await writeFile(partial, JSON.stringify(all), { mode: 0o600 });
+    await rename(partial, passwordFile);
+  }
+
+  /** The Action service this page uses: the one it connected to, or the one started here for a trial. */
+  function serviceOf(projectState, sp) {
+    return sp.service ?? (projectState.deployed?.running ? projectState.trial : null);
+  }
+
   function projectStateFor(root) {
     if (!projects.has(root)) {
       projects.set(root, {
         root,
         sparql: null,
         deployed: null,
+        trial: null,
         startingSparql: false,
         startingActions: false,
         config: null,
@@ -599,7 +669,7 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
     const session = sessions.get(sessionKey);
     session.lastActiveAt = now;
     if (!session.projects.has(root)) {
-      session.projects.set(root, {
+      const created = {
         root,
         jdbcPassword: undefined,
         // Marks results read with this session's password, so no other session is served them.
@@ -609,16 +679,26 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
         review: null,
         reads: new Map(),
         importDirectory: null
-      });
+      };
+      session.projects.set(root, created);
+      recallPasswords(created);
     }
     return session.projects.get(root);
   }
 
+  /** The next service may use the same address only after this one has let go of it. */
+  function stopSparql(projectState) {
+    if (!projectState.sparql) return;
+    projectState.sparql.stop();
+    projectState.sparqlClosed = projectState.sparql.closed;
+  }
+
   function resetProjectRuntime(projectState, { clearPasswords = false } = {}) {
-    projectState.sparql?.stop();
+    stopSparql(projectState);
     projectState.deployed?.stop();
     projectState.sparql = null;
     projectState.deployed = null;
+    projectState.trial = null;
     projectState.generation++;
     projectState.cache.clear();
     for (const session of sessions.values()) {
@@ -632,6 +712,7 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
         sp.jdbcPassword = undefined;
         sp.credential = '';
         sp.sourceSecrets.clear();
+        recallPasswords(sp);
       }
     }
   }
@@ -655,6 +736,7 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
   function disposeAll() {
     disposed = true;
     classArchive.dispose();
+    engines.close();
     clearInterval(sweepTimer);
     for (const [id, st] of uploads.entries()) disposeUpload(id, st).catch(() => {});
     for (const session of sessions.values()) abortSessionReads(session);
@@ -664,6 +746,12 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
   }
 
   async function invokeProjectSources(execState, input, sourceSecret) {
+    if (typeof sourceSecret === 'string' && sourceSecret.length > 0) return runProjectSources(execState, input, sourceSecret);
+    return onEngine(execState, 'project-sources', { input, timeout: 45000 }, () => runProjectSources(execState, input),
+      'The Dynamic Ontop engine could not inspect this data source.');
+  }
+
+  async function runProjectSources(execState, input, sourceSecret) {
     const argv = [
       ...classArchive.normal(),
       `-Ddyontop.home=${engine}`, `-Ddyontop.data=${join(profile, 'engine-data')}`,
@@ -694,6 +782,11 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
   }
 
   async function invokeProjectPipeline(execState, input) {
+    return onEngine(execState, 'project-pipeline', { input, timeout: 60000 }, () => runProjectPipeline(execState, input),
+      'The Dynamic Ontop engine could not finish this pipeline operation.');
+  }
+
+  async function runProjectPipeline(execState, input) {
     const argv = [
       ...classArchive.normal(),
       `-Ddyontop.home=${engine}`, `-Ddyontop.data=${join(profile, 'engine-data')}`,
@@ -723,6 +816,11 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
   }
 
   async function invokeProjectModeler(execState, input) {
+    return onEngine(execState, 'project-modeler', { input, timeout: 60000 }, () => runProjectModeler(execState, input),
+      'The Dynamic Ontop engine could not finish this ontology modeler operation.');
+  }
+
+  async function runProjectModeler(execState, input) {
     const argv = [
       ...classArchive.quick(),
       `-Ddyontop.home=${engine}`, `-Ddyontop.data=${join(profile, 'engine-data')}`,
@@ -752,6 +850,11 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
   }
 
   async function invokeProjectActions(execState, input) {
+    return onEngine(execState, 'project-actions', { input, timeout: 60000 }, () => runProjectActions(execState, input),
+      'The Dynamic Ontop engine could not finish this actions/functions operation.');
+  }
+
+  async function runProjectActions(execState, input) {
     const argv = [
       ...classArchive.quick(),
       `-Ddyontop.home=${engine}`, `-Ddyontop.data=${join(profile, 'engine-data')}`,
@@ -811,6 +914,7 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
       resetProjectRuntime(projectState, { clearPasswords: false });
       if (!failure) {
         projectState.lastPublish = snapshot;
+        if (projectState.sharing) void startSparql(projectState);
         return { ok: true, published, sampleRemoved, classes: status.classes, functions: status.functions, actions: status.actions };
       }
       // Half a publish is hard to reason about, so put the project and its drafts back as they were.
@@ -819,7 +923,13 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
     return { ...failure, ok: false };
   }
 
-  async function workspace(execState, command, options = [], service = null, signal, input) {
+  async function workspace(execState, command, options = [], service = null, signal, input, timeout = 45000) {
+    const alone = () => runWorkspace(execState, command, options, service, signal, input, timeout);
+    if (service || execState.archive || !execState.root || !ENGINE_COMMANDS.has(command)) return alone();
+    return onEngine(execState, command, { options, input, signal, timeout }, alone, 'The Dynamic Ontop engine could not finish this request.');
+  }
+
+  async function runWorkspace(execState, command, options, service, signal, input, timeout) {
     const argv = [
       ...(QUICK_COMMANDS.has(command) ? classArchive.quick() : classArchive.normal()),
       `-Ddyontop.home=${engine}`, `-Ddyontop.data=${join(profile, 'engine-data')}`,
@@ -835,7 +945,7 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
     if (execState.jdbcPassword !== undefined) env.DYONTOP_JDBC_PASSWORD = execState.jdbcPassword;
     try {
       const processResult = runProcess(java, argv, {
-        cwd: execState.root, env, signal, windowsHide: true, timeout: 45000, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8'
+        cwd: execState.root, env, signal, windowsHide: true, timeout, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8'
       });
       if (input) {
         processResult.child.stdin.on('error', () => {});
@@ -890,6 +1000,59 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
     }
   }
 
+  /** Other ontologies keep this address, so it stays the same for a project as long as the port is free. */
+  async function sharingPort(root, host) {
+    const wanted = 21000 + createHash('sha256').update(root).digest().readUInt16BE(0) % 8000;
+    for (let port = wanted; port < wanted + 20; port++) {
+      const free = await new Promise(done => {
+        const probe = createServer();
+        probe.once('error', () => done(false));
+        probe.listen(port, host, () => probe.close(() => done(true)));
+      });
+      if (free) return port;
+    }
+    return 0;
+  }
+
+  /** Serves the published ontology with Ontop's own SPARQL endpoint. */
+  async function startSparql(projectState) {
+    const { session, network } = projectState.sharing;
+    const host = network ? '0.0.0.0' : '127.0.0.1';
+    if (projectState.sparql?.running) return projectState.sparql.ready;
+    if (projectState.startingSparql) return { ok: false, message: 'The SPARQL service is starting.' };
+    projectState.startingSparql = true;
+    let folder;
+    try {
+      folder = await runtimeFolder('sparql-');
+      const generation = projectState.generation;
+      const files = await workspace(session, 'portal-files', ['--out-dir', folder]);
+      if (!files.ok || generation !== projectState.generation || disposed) {
+        await rm(folder, { recursive: true, force: true });
+        return files.ok ? { ok: false, message: 'The workspace changed.' } : files;
+      }
+      await projectState.sparqlClosed;
+      const classpath = [join(engine, 'lib', '*'), join(profile, 'engine-data', 'drivers', '*')].join(delimiter);
+      const args = ['-cp', classpath, 'it.unibz.inf.ontop.cli.Ontop',
+        'endpoint', '--host', host, '--port', String(await sharingPort(projectState.root, host)), '--disable-portal-page',
+        '--mapping', files.mapping, '--properties', files.properties];
+      if (files.ontology) args.push('--ontology', files.ontology);
+      if (files.lenses) args.push('--lenses', files.lenses);
+      if (files.facts) args.push('--facts', files.facts);
+      projectState.sparql = launch(java, args, {
+        env: cleanStudioSubprocessEnv(),
+        ready: /Tomcat started on port(?:\(s\))?[: ]+(\d+)/,
+        cleanup: folder,
+        secrets: [session.jdbcPassword, process.env.DYONTOP_JDBC_PASSWORD]
+      });
+      return await projectState.sparql.ready;
+    } catch {
+      if (folder) await rm(folder, { recursive: true, force: true });
+      return { ok: false, message: 'Could not prepare the SPARQL endpoint.' };
+    } finally {
+      projectState.startingSparql = false;
+    }
+  }
+
   async function handle(sessionKey, operation, input = {}, context = {}) {
     if (disposed) return { ok: false, message: 'The Studio workbench is shutting down.' };
     if (!engine || !existsSync(launcher) || !existsSync(java)) {
@@ -917,6 +1080,40 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
     const projectState = projectStateFor(root);
     const sessionProject = sessionProjectFor(sessionKey, root);
 
+    if (operation === 'triples-start') {
+      if (projectState.triples?.running) return { ok: true, ...projectState.triples };
+      const file = `${TRIPLES_FOLDER}/triples${{ nt: '.nt', rdf: '.rdf' }[input.format] ?? '.ttl'}`;
+      await mkdir(join(root, TRIPLES_FOLDER), { recursive: true });
+      await writeFile(join(root, TRIPLES_FOLDER, '.gitignore'), '*\n', { flag: 'wx' }).catch(() => {});
+      const job = { running: true, startedAt: Date.now(), result: null };
+      projectState.triples = job;
+      // Reading everything may take long, so the page asks how it is going instead of waiting.
+      void runWorkspace(sessionProject, 'materialize', ['--out', file], null, undefined, undefined, TRIPLES_TIMEOUT_MS)
+        .catch(() => ({ ok: false, message: 'The export did not finish.' }))
+        .then(result => Object.assign(job, { running: false, finishedAt: Date.now(), result }));
+      return { ok: true, ...job };
+    }
+    if (operation === 'triples-status') {
+      return { ok: true, now: Date.now(), ...(projectState.triples ?? { running: false, result: null }) };
+    }
+    if (operation === 'triples-read') {
+      const written = projectState.triples?.result;
+      const offset = Number(input.offset);
+      if (!written?.ok || !Number.isSafeInteger(offset) || offset < 0) return { ok: false, message: 'Export the triples first.' };
+      const handle = await openFile(written.file, 'r').catch(() => null);
+      if (!handle) return { ok: false, message: 'The exported file is gone. Export it again.' };
+      try {
+        const { bytesRead, buffer } = await handle.read(Buffer.alloc(MAX_RAW_CHUNK_BYTES), 0, MAX_RAW_CHUNK_BYTES, offset);
+        return { ok: true, data: buffer.subarray(0, bytesRead).toString('base64'), next: offset + bytesRead, size: (await handle.stat()).size };
+      } finally {
+        await handle.close();
+      }
+    }
+    if (operation === 'questions-list') {
+      const saved = await readFile(join(root, QUESTIONS_FILE), 'utf8').then(JSON.parse, () => null);
+      const list = Array.isArray(saved?.questions) ? saved.questions : [];
+      return { ok: true, questions: list.map(({ id, question, query }) => ({ id, question, query })) };
+    }
     if (operation === 'drafts-status') {
       return { ...await draftStatus(root), canUndo: Boolean(projectState.lastPublish) };
     }
@@ -939,6 +1136,7 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
           projectState.lastPublish = null;
           projectState.config = null;
           resetProjectRuntime(projectState, { clearPasswords: false });
+          if (projectState.sharing) void startSparql(projectState);
         }
         return undone;
       } finally {
@@ -1133,13 +1331,17 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
       }
       if (secret === null || secret === '') {
         sessionProject.sourceSecrets.delete(alias);
+        markCredential(sessionProject);
+        await rememberPassword(root, alias, '');
         return { ok: true, alias, stored: false };
       }
       if (typeof secret !== 'string' || secret.length > 4096 || secret.includes('\0')) {
         return { ok: false, message: 'Enter a valid credential value.' };
       }
       sessionProject.sourceSecrets.set(alias, secret);
-      return { ok: true, alias, stored: true };
+      markCredential(sessionProject);
+      await rememberPassword(root, alias, input.remember === true ? secret : '');
+      return { ok: true, alias, stored: true, remembered: input.remember === true };
     }
     if (operation === 'sources-save') {
       return saveProjectSourcesFast(root, input, sessionProject);
@@ -1271,7 +1473,9 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
         ...(typeof input.table === 'string' ? { table: input.table.slice(0, 256) } : {}),
         ...(Number.isInteger(input.limit) ? { limit: Math.max(1, Math.min(input.limit, 50)) } : {})
       };
-      const run = () => invokeProjectSources(sessionProject, payload, resolvedSecret);
+      // The running engine already knows the passwords of registered databases.
+      const registered = selected?.category === 'vkg-jdbc' && selected.autoDiscovered === false;
+      const run = () => invokeProjectSources(sessionProject, payload, registered ? undefined : resolvedSecret);
       // Only project files can tell whether they changed; databases and remote endpoints are always read.
       const path = selected && selected.category !== 'vkg-jdbc' && typeof selected.config?.path === 'string' ? selected.config.path : '';
       const file = path && operation !== 'source-probe' ? await stat(join(root, path)).catch(() => null) : null;
@@ -1414,19 +1618,26 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
           return { ok: false, message: 'Enter a valid database password.' };
         }
         sessionProject.jdbcPassword = input.password;
-        sessionProject.credential = randomUUID();
-        projectState.sparql?.stop();
+        markCredential(sessionProject);
+        stopSparql(projectState);
         projectState.generation++;
+        if (projectState.sharing) {
+          projectState.sharing.session = sessionProject;
+          void startSparql(projectState);
+        }
         sessionProject.review = null;
         return { ok: true };
       case 'graph': {
         const search = typeof input.search === 'string' ? input.search.trim().slice(0, 256) : '';
         if (search.startsWith('--')) return { ok: false, message: 'Search for an object name or IRI.' };
-        const result = await readObjects(projectState, sessionProject, 'graph', search ? ['--search', search] : [], input.fresh === true);
+        const type = typeof input.type === 'string' ? input.type : '';
+        if (type && !/^[a-z][a-z0-9+.-]*:[^\s<>"{}|^`\\]{1,2000}$/i.test(type)) return { ok: false, message: 'Choose a class of the ontology.' };
+        const result = await readObjects(projectState, sessionProject, 'graph',
+          [...(type ? ['--class', type] : []), ...(search ? ['--search', search] : [])], input.fresh === true);
         return {
           ...result,
           sample: Boolean(sampleWorkspace) && join(root, projectState.config?.config.workspace ?? '') === sampleWorkspace,
-          connected: sessionProject.service !== null
+          connected: serviceOf(projectState, sessionProject) !== null
         };
       }
       case 'object':
@@ -1438,49 +1649,32 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
           return { ok: false, message: 'Enter a SPARQL query.' };
         }
         return readLatest(sessionProject, operation, ['--query', input.query]);
+      case 'questions':
+        // Each question is one query, so a project with many of them needs longer than a single read.
+        return projectState.cache.read(operation, sessionProject.credential,
+          () => workspace(sessionProject, operation, [], null, undefined, undefined, 180000), { fresh: input.fresh === true });
+      case 'question-save': {
+        const proposal = JSON.stringify(input.proposal ?? {});
+        if (proposal.length > 120000) return { ok: false, message: 'Save fewer questions at once.' };
+        return workspace(sessionProject, operation, ['--proposal', proposal], null, undefined, undefined, 180000);
+      }
       case 'runtime-status':
         return {
           ok: true,
           sparql: projectState.sparql?.running ? projectState.sparql.url : '',
+          sparqlAddresses: projectState.sparql?.running && projectState.sparql.url && projectState.sharing?.network
+            ? Object.entries(networkInterfaces()).filter(([name]) => !/^(docker|br-|veth|virbr)/.test(name)).flatMap(([, items]) => items).filter(item => item.family === 'IPv4' && !item.internal)
+              .map(item => `http://${item.address}:${new URL(projectState.sparql.url).port}/sparql`) : [],
           actionUrl: projectState.deployed?.running ? projectState.deployed.url : '',
+          connected: serviceOf(projectState, sessionProject) !== null,
           deployment: projectState.config?.config.files.server ?? ''
         };
-      case 'start-sparql': {
-        if (projectState.sparql?.running) return projectState.sparql.ready;
-        if (projectState.startingSparql) return { ok: false, message: 'The SPARQL service is starting.' };
-        projectState.startingSparql = true;
-        let folder;
-        try {
-          folder = await runtimeFolder('sparql-');
-          const generation = projectState.generation;
-          const files = await workspace(sessionProject, 'portal-files', ['--out-dir', folder]);
-          if (!files.ok || generation !== projectState.generation || isDisposed()) {
-            await rm(folder, { recursive: true, force: true });
-            return files.ok ? { ok: false, message: 'The workspace changed.' } : files;
-          }
-          const classpath = [join(engine, 'lib', '*'), join(profile, 'engine-data', 'drivers', '*')].join(delimiter);
-          const args = ['-cp', classpath, 'it.unibz.inf.ontop.cli.Ontop',
-            'endpoint', '--host', '127.0.0.1', '--port', '0', '--disable-portal-page',
-            '--mapping', files.mapping, '--properties', files.properties];
-          if (files.ontology) args.push('--ontology', files.ontology);
-          if (files.lenses) args.push('--lenses', files.lenses);
-          if (files.facts) args.push('--facts', files.facts);
-          projectState.sparql = launch(java, args, {
-            env: cleanStudioSubprocessEnv(),
-            ready: /Tomcat started on port(?:\(s\))?[: ]+(\d+)/,
-            cleanup: folder,
-            secrets: [sessionProject.jdbcPassword, process.env.DYONTOP_JDBC_PASSWORD]
-          });
-          return await projectState.sparql.ready;
-        } catch {
-          if (folder) await rm(folder, { recursive: true, force: true });
-          return { ok: false, message: 'Could not prepare the SPARQL endpoint.' };
-        } finally {
-          projectState.startingSparql = false;
-        }
-      }
+      case 'start-sparql':
+        projectState.sharing = { session: sessionProject, network: input.network === true };
+        return startSparql(projectState);
       case 'stop-sparql':
-        projectState.sparql?.stop();
+        projectState.sharing = null;
+        stopSparql(projectState);
         projectState.generation++;
         return { ok: true };
       case 'start-actions': {
@@ -1501,7 +1695,7 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
           if (isDisposed() || generation !== projectState.generation || projectState.configUpdate) {
             return { ok: false, message: 'The project configuration changed.' };
           }
-          const password = input.password || sessionProject.jdbcPassword || '';
+          const password = input.password || sessionProject.sourceSecrets.get(prepared.passwordAlias) || sessionProject.jdbcPassword || '';
           projectState.deployed = launch(java, ['-jar', join(engine, 'action', 'server.jar'),
             '--config', prepared.deployment, '--host', '127.0.0.1', '--port', '0'], {
             env: cleanStudioSubprocessEnv({ DY_ACTION_HMAC_KEY: key, DY_ACTION_JDBC_PASSWORD: password }),
@@ -1510,7 +1704,10 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
             secrets: [key, password]
           });
           folder = undefined;
-          return await projectState.deployed.ready;
+          const started = await projectState.deployed.ready;
+          // Started here for a trial, so every page of this Studio may use it without asking for a token.
+          projectState.trial = started.ok && prepared.token ? { endpoint: started.url, token: prepared.token } : null;
+          return { ...started, connected: serviceOf(projectState, sessionProject) !== null };
         } catch (error) {
           return { ok: false, message: error.message };
         } finally {
@@ -1530,6 +1727,7 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
           }
         }
         projectState.deployed?.stop();
+        projectState.trial = null;
         return { ok: true, connected: sessionProject.service !== null };
       }
       case 'connect': {
@@ -1544,16 +1742,16 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
         return result;
       }
       case 'suggest':
-        return sessionProject.service ? readLatest(sessionProject, 'suggest', ['--iri', input.iri], sessionProject.service)
+        return serviceOf(projectState, sessionProject) ? readLatest(sessionProject, 'suggest', ['--iri', input.iri], serviceOf(projectState, sessionProject))
           : { ok: false, message: 'Connect the published Action service for this workspace.' };
       case 'preflight': {
         sessionProject.review = null;
-        const service = sessionProject.service;
+        const service = serviceOf(projectState, sessionProject);
         if (!service) return { ok: false, message: 'Connect the published Action service first.' };
         const result = await workspace(sessionProject, 'preflight', [
           '--ontology', input.ontology, '--action', input.action, '--parameters', JSON.stringify(input.parameters)
         ], service);
-        if (result.ok && result.review && service === sessionProject.service) {
+        if (result.ok && result.review && service === serviceOf(projectState, sessionProject)) {
           sessionProject.review = result.review;
           // The form must apply exactly the review it displayed, even if another review finishes late.
           const { review, ...feedback } = result;
@@ -1569,7 +1767,7 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
         return { ...result, review: undefined, ok: false };
       }
       case 'apply': {
-        if (!sessionProject.review || !sessionProject.service || input.reviewId !== sessionProject.review.key) {
+        if (!sessionProject.review || !serviceOf(projectState, sessionProject) || input.reviewId !== sessionProject.review.key) {
           return { ok: false, message: 'Review the current Action before applying it.' };
         }
         projectState.applying = true;
@@ -1588,7 +1786,7 @@ function createOntologyWorkbenchService({ engine, profile, dataHome, sample, res
           temporary = await runtimeFolder('action-review-');
           const file = join(temporary, 'review.json');
           await writeFile(file, JSON.stringify(sessionProject.review), { mode: 0o600, flag: 'wx' });
-          const result = await workspace(sessionProject, 'apply', ['--review', file, '--confirm'], sessionProject.service);
+          const result = await workspace(sessionProject, 'apply', ['--review', file, '--confirm'], serviceOf(projectState, sessionProject));
           if (result.ok) sessionProject.review = null;
           projectState.cache.clear();
           return result;

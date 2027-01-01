@@ -119,6 +119,16 @@ public final class PipelineStore {
         return new LoadedPipeline(spec, rev, false, hasDraft, draftRev);
     }
 
+    /** A complete proposal may also describe a pipeline that the project does not have yet. */
+    public static LoadedPipeline loadOrNew(Path projectRoot, String pipelineId, ObjectMapper mapper) throws Exception {
+        Path root = StudioSourceSupport.projectRoot(projectRoot);
+        if (!PipelineSpec.isValidPipelineId(pipelineId) || Files.exists(pipelinePath(root, pipelineId), LinkOption.NOFOLLOW_LINKS)) {
+            return load(root, pipelineId, mapper);
+        }
+        PipelineSpec starter = synthesizeStarter(root, mapper);
+        return new LoadedPipeline(new PipelineSpec(pipelineId, pipelineId, "", starter.nodes, starter.edges, starter.layout), "", true, false, "");
+    }
+
     public static LoadedPipeline save(Path projectRoot, PipelineSpec spec, String expectedRevision,
                                       ObjectMapper mapper) throws Exception {
         Path root = StudioSourceSupport.projectRoot(projectRoot);

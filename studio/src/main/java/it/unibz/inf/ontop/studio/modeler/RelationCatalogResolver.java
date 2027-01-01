@@ -5,9 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import it.unibz.inf.ontop.studio.StudioSourceSupport;
+import it.unibz.inf.ontop.studio.StudioToolValidationException;
 import it.unibz.inf.ontop.studio.pipeline.OntopLensesCompilerVisitor;
 import it.unibz.inf.ontop.studio.pipeline.PipelineSpec;
 import it.unibz.inf.ontop.studio.pipeline.PipelineStore;
+import it.unibz.inf.ontop.studio.source.AttachedDatabases;
 import it.unibz.inf.ontop.studio.source.DataSourceRegistry;
 import it.unibz.inf.ontop.studio.source.SourceCatalog;
 import it.unibz.inf.ontop.studio.source.SourceCredentials;
@@ -186,10 +188,32 @@ public final class RelationCatalogResolver {
                     colsByNormalizedRel.put(normalizeSqlRelation(name), cols);
                 }
             } catch (Exception e) {
-                jdbcNotice = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                jdbcNotice = e.getMessage() == null ? e.getClass().getSimpleName() : StudioToolValidationException.sanitizeSqlMessage(e.getMessage());
             }
         } else {
             jdbcNotice = "No JDBC connection configured; showing Ontop Lenses and offline schemas.";
+        }
+
+        // Registered databases are read next to the project's own, under their name.
+        try {
+            for (AttachedDatabases.Attached database : AttachedDatabases.list(projectRoot)) {
+                try {
+                    for (AttachedDatabases.Table table : AttachedDatabases.tables(projectRoot, dataDir, database)) {
+                        List<ColumnInfo> cols = new ArrayList<>();
+                        for (String[] column : table.columns) {
+                            cols.add(new ColumnInfo(column[0], column[1], xsdForSqlType(column[1]), !column[2].isEmpty(), table.keys.contains(column[0])));
+                        }
+                        relations.add(new RelationEntry(table.id, table.label, "BASE_TABLE", "", "", "", false, cols,
+                                new ArrayList<>(table.keys), new ArrayList<>(table.keys), List.of()));
+                        colsByNormalizedRel.put(normalizeSqlRelation(table.id), cols);
+                        jdbcAvailable = true;
+                    }
+                } catch (Exception e) {
+                    if (jdbcNotice.isEmpty()) jdbcNotice = e.getMessage() == null ? e.getClass().getSimpleName() : StudioToolValidationException.sanitizeSqlMessage(e.getMessage());
+                }
+            }
+        } catch (Exception ignored) {
+            // The project's own tables are still shown.
         }
 
         // 2. Also index structured CSV/Parquet/JSONL schemas so Phase 2 Lenses over files resolve columns offline.

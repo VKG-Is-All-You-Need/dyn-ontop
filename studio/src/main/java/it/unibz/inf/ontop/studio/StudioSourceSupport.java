@@ -11,6 +11,7 @@ import org.eclipse.rdf4j.model.impl.LinkedHashModel;
 import org.eclipse.rdf4j.model.vocabulary.OWL;
 import org.eclipse.rdf4j.model.vocabulary.RDF;
 import org.eclipse.rdf4j.model.vocabulary.RDFS;
+import org.eclipse.rdf4j.repository.sparql.SPARQLRepository;
 import org.eclipse.rdf4j.rio.RDFFormat;
 import org.eclipse.rdf4j.rio.Rio;
 import org.eclipse.rdf4j.rio.helpers.BasicParserSettings;
@@ -201,7 +202,40 @@ public final class StudioSourceSupport {
                 .sorted((a, b) -> Integer.compare(b.getValue(), a.getValue()))
                 .limit(20)
                 .forEach(entry -> predArr.addObject().put("iri", entry.getKey()).put("count", entry.getValue()));
+        if (parsedKind == StudioGraphSource.Kind.SPARQL) describeEndpoint(out, url, username, secret);
         return out;
+    }
+
+    /** What the whole endpoint contains. A very large one may refuse to say, and the sample above is kept then. */
+    private static void describeEndpoint(ObjectNode out, String url, String username, String secret) {
+        var endpoint = new SPARQLRepository(url);
+        String login = StudioGraphSource.authorization(username, secret);
+        Map<String, String> headers = new LinkedHashMap<>(Map.of("User-Agent", "DynamicOntop"));
+        if (!login.isEmpty()) headers.put("Authorization", login);
+        endpoint.setAdditionalHttpHeaders(headers);
+        try (var connection = endpoint.getConnection()) {
+            for (var part : Map.of("classes", "SELECT ?iri (COUNT(*) AS ?count) { ?s a ?iri } GROUP BY ?iri ORDER BY DESC(?count) LIMIT 100",
+                    "predicates", "SELECT DISTINCT ?iri { ?s ?iri ?o } LIMIT 300").entrySet()) {
+                var query = connection.prepareTupleQuery(part.getValue());
+                query.setMaxExecutionTime(12);
+                ArrayNode found = StudioRuntime.JSON.createArrayNode();
+                try (var rows = query.evaluate()) {
+                    while (rows.hasNext()) {
+                        var row = rows.next();
+                        if (!(row.getValue("iri") instanceof IRI)) continue;
+                        ObjectNode item = found.addObject().put("iri", row.getValue("iri").stringValue());
+                        item.put("count", row.hasBinding("count") ? Long.parseLong(row.getValue("count").stringValue()) : 0);
+                    }
+                } catch (RuntimeException tooLarge) {
+                    continue;
+                }
+                if (!found.isEmpty()) out.set(part.getKey(), found);
+            }
+        } catch (RuntimeException unavailable) {
+            // The sample was read from the same address, so this is only a server that answers little.
+        } finally {
+            endpoint.shutDown();
+        }
     }
 
     public static List<Map.Entry<String, String>> readDocumentSections(String format, byte[] contents) throws IOException {
@@ -378,7 +412,7 @@ public final class StudioSourceSupport {
         StudioRun trace = new StudioRun(ev -> {});
         StudioKnowledgeReview.Plan plan;
         try (StudioRuntime runtime = new StudioRuntime(8090, staged, "", dataDir, dataDir);
-             StudioQuery query = runtime.openWorkspaceQuery()) {
+             StudioQuery query = runtime.openWorkspaceQuery().withDatabasesOf(projectRoot, dataDir)) {
             StudioObjectReader reader = base.path("documents").path("mapping").asText("").isBlank()
                     ? null : new StudioObjectReader(runtime, query);
             plan = found == null
@@ -462,14 +496,14 @@ public final class StudioSourceSupport {
         return out;
     }
 
-    public static ObjectNode runOntopOperation(ObjectNode draft, String mode, String sparql, Path dataDir) throws Exception {
+    public static ObjectNode runOntopOperation(Path root, ObjectNode draft, String mode, String sparql, Path dataDir) throws Exception {
         ObjectNode payload = draft.deepCopy().put("mode", mode);
         if (sparql != null && !sparql.isBlank()) {
             payload.withObjectProperty("documents").put("query", sparql);
         }
         StudioRun trace = new StudioRun(ev -> {});
         try (StudioDrivers drivers = new StudioDrivers(dataDir.resolve("drivers"));
-             StudioQuery query = new StudioQuery(drivers)) {
+             StudioQuery query = new StudioQuery(drivers).withDatabasesOf(root, dataDir)) {
             return query.run(payload, trace, null);
         }
     }

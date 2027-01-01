@@ -137,6 +137,10 @@ export function JdbcConnectionForm({
   secretAlias = 'project-jdbc',
   sourceIdForProbe,
   onPasswordSaved,
+  heldPassword,
+  onPasswordChange,
+  remember = false,
+  onRememberChange,
   disabled = false,
   dataTestId
 }: {
@@ -148,10 +152,16 @@ export function JdbcConnectionForm({
   secretAlias?: string
   sourceIdForProbe?: string
   onPasswordSaved?: () => void
+  /** With these the surrounding form stores the password when it is saved, instead of this one right away. */
+  heldPassword?: string
+  onPasswordChange?: (password: string) => void
+  remember?: boolean
+  onRememberChange?: (remember: boolean) => void
   disabled?: boolean
   dataTestId?: string
 }): React.JSX.Element {
   const t = (en: string, zh: string): string => (chinese ? zh : en)
+  const held = onPasswordChange !== undefined
   const dialect = useMemo(() => detectJdbcDialect(value.jdbcUrl), [value.jdbcUrl])
   const [password, setPassword] = useState('')
   const [pwdStatus, setPwdStatus] = useState('')
@@ -271,18 +281,20 @@ export function JdbcConnectionForm({
           </Select>
         </div>
 
-        <div className="space-y-1">
-          <label className="text-xs font-medium text-muted-foreground">
-            {t('JDBC Driver', 'JDBC 驱动类')}
-          </label>
-          <Input
-            value={value.driver}
-            onChange={e => onChange({ ...value, driver: e.target.value })}
-            placeholder="org.postgresql.Driver"
-            className="h-8 font-mono text-xs"
-            disabled={disabled}
-          />
-        </div>
+        {held && dialect !== 'custom' ? null : (
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-muted-foreground">
+              {t('JDBC Driver', 'JDBC 驱动类')}
+            </label>
+            <Input
+              value={value.driver}
+              onChange={e => onChange({ ...value, driver: e.target.value })}
+              placeholder="org.postgresql.Driver"
+              className="h-8 font-mono text-xs"
+              disabled={disabled}
+            />
+          </div>
+        )}
       </div>
 
       {dialect === 'duckdb' || dialect === 'h2' ? (
@@ -428,35 +440,45 @@ export function JdbcConnectionForm({
         </div>
         <div className="space-y-1">
           <label className="text-xs font-medium text-muted-foreground">
-            {t('Session Password (never saved to disk)', '会话密码（不写入磁盘/ZIP）')}
+            {held ? t('Password', '密码') : t('Session Password (never saved to disk)', '会话密码（不写入磁盘/ZIP）')}
           </label>
           <div className="flex items-center gap-1.5">
             <Input
               type="password"
-              value={password}
+              autoComplete="off"
+              data-jdbc-password=""
+              value={held ? (heldPassword ?? '') : password}
               disabled={disabled}
-              onChange={e => setPassword(e.target.value)}
+              onChange={e => (onPasswordChange ?? setPassword)(e.target.value)}
               onBlur={() => {
-                if (password) saveSessionPassword(password).catch(() => {})
+                if (!held && password) saveSessionPassword(password).catch(() => {})
               }}
               placeholder="••••••••"
               className="h-8 text-xs"
             />
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={disabled || !password}
-              onClick={() => saveSessionPassword(password).catch(() => {})}
-            >
-              {t('Apply', '应用')}
-            </Button>
+            {held ? null : (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={disabled || !password}
+                onClick={() => saveSessionPassword(password).catch(() => {})}
+              >
+                {t('Apply', '应用')}
+              </Button>
+            )}
           </div>
+          {held && onRememberChange ? (
+            <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <input type="checkbox" data-jdbc-remember="" checked={remember} onChange={e => onRememberChange(e.target.checked)} />
+              {t('Remember on this computer, so agents and later sessions can connect', '记在这台电脑上，智能体和以后打开时不用再输')}
+            </label>
+          ) : null}
           {pwdStatus ? <p className="text-xs text-muted-foreground">{pwdStatus}</p> : null}
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+      <div className={`flex flex-wrap items-center justify-between gap-2 pt-1 ${held && !sourceIdForProbe ? 'hidden' : ''}`}>
         <Button type="button" size="sm" variant="outline" disabled={disabled || probeBusy} onClick={() => runProbe().catch(() => {})}>
           <Plug className="mr-1.5 size-3.5" />
           {probeBusy ? t('Testing…', '测试中…') : t('Test Connection', '测试连接')}

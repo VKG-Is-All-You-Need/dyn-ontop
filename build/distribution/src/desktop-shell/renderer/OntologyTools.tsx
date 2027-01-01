@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Editor from '@monaco-editor/react'
-import { Braces, Download, FolderOpen, Network, Play, Save, Square, Sparkles } from 'lucide-react'
+import { Braces, Download, FolderOpen, ListChecks, Network, Play, Save, Square, Sparkles } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -10,7 +10,21 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useMonacoTheme } from '@/lib/editor/appearance/use-monaco-theme'
 import '@/lib/editor/monaco/monaco-setup'
 import { ProjectFilePicker } from './common/ProjectFilePicker'
+import { QueryUsesCard } from './questions/QueryUsesCard'
+import { ExportTriples } from './questions/ExportTriples'
+import { ShareEndpoint } from './questions/ShareEndpoint'
 import type { Request, Result } from './OntologyWorkspace'
+
+/** The engine explains a failed query across several sources in English. */
+function inChinese(message: string): string {
+  const failed = /^The query together with (.+?) failed: ([\s\S]*)$/.exec(message)
+  if (failed) return /refused|timed out|unreachable|No route/i.test(failed[2]) ? `${failed[1]} 连不上，这道查询要用到它的数据。请确认对方已经打开。` : `和 ${failed[1]} 一起查询时出错：${failed[2]}`
+  const slow = /^The query took longer than (\d+) seconds together with (.+?)\. Start/.exec(message)
+  if (slow) return `和 ${slow[2]} 一起查询超过了 ${slow[1]} 秒。请先缩小范围，比如加一个条件。`
+  const chain = /^A chain over several properties.* cannot run across (.+) and the project\./.exec(message)
+  if (chain) return `像 (:a|:b)+ 这样混用几种关系的连续查找，不能跨项目和 ${chain[1]} 进行。请只用一种关系，或者把步骤写开。`
+  return message
+}
 
 const starterQuery = 'SELECT ?object ?type WHERE {\n  ?object a ?type .\n}\nLIMIT 25'
 
@@ -128,6 +142,10 @@ export function QueryPanel({
   )
 
   const [result, setResult] = useState<Result>()
+  /** The query the shown result belongs to; the editor may have moved on. */
+  const [answered, setAnswered] = useState('')
+  const [question, setQuestion] = useState<string | null>(null)
+  const [questionStatus, setQuestionStatus] = useState('')
   const [busy, setBusy] = useState(false)
   const running = useRef(false)
   const run = useCallback(
@@ -136,7 +154,11 @@ export function QueryPanel({
       running.current = true
       setBusy(true)
       try {
-        setResult(await request(operation, { query: queryOverride ?? query }))
+        const text = queryOverride ?? query
+        setQuestion(null)
+        setQuestionStatus('')
+        setResult(await request(operation, { query: text }))
+        setAnswered(text)
       } finally {
         setBusy(false)
         running.current = false
@@ -208,6 +230,13 @@ export function QueryPanel({
     )
   }
 
+  const saveQuestion = async (): Promise<void> => {
+    setQuestionStatus(t('Saving…', '正在保存…'))
+    const saved = await request('question-save', { proposal: { questions: [{ question: question?.trim(), query: answered }] } })
+    setQuestionStatus(saved.ok ? t('Saved. Find it under Test questions.', '存好了，在上方“考题”里能看到。') : saved.message ?? t('Could not save.', '没能保存。'))
+    if (saved.ok) setQuestion(null)
+  }
+
   const exportCsv = (): void => {
     if (!result?.columns || !result?.rows) return
     const csv = buildCsvContent(result.columns, result.rows)
@@ -224,6 +253,7 @@ export function QueryPanel({
 
   return (
     <div className="flex min-h-full flex-col gap-4 p-4 sm:p-6">
+      <div className="-mb-1 flex justify-end"><ExportTriples request={request} chinese={chinese} /></div>
       <section className="space-y-3 rounded-xl border border-border bg-card p-3" data-visual-sparql-builder="">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold">
@@ -423,10 +453,38 @@ export function QueryPanel({
                 </Button>
               </>
             )}
+            {result?.ok && !result.plan && question === null ? (
+              <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" data-query-save-question="" onClick={() => { setQuestionStatus(''); setQuestion('') }}>
+                <ListChecks className="mr-1 size-3.5" />
+                {t('Save as test question', '存为考题')}
+              </Button>
+            ) : null}
           </div>
         </div>
+        {question !== null ? (
+          <form
+            className="flex items-center gap-2 border-b border-border bg-muted/30 px-4 py-2"
+            onSubmit={event => {
+              event.preventDefault()
+              if (question.trim()) void saveQuestion()
+            }}
+          >
+            <Input
+              autoFocus
+              value={question}
+              maxLength={500}
+              onChange={event => setQuestion(event.target.value)}
+              aria-label={t('The question this answers', '这个查询回答什么问题')}
+              placeholder={t('What question does this answer?', '这个查询回答什么问题？比如：哪些课已经满员？')}
+              className="h-8 text-xs"
+            />
+            <Button type="submit" size="sm" disabled={!question.trim()}>{t('Save', '保存')}</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setQuestion(null)}>{t('Cancel', '取消')}</Button>
+          </form>
+        ) : null}
+        {questionStatus ? <p role="status" data-query-question-status="" className="border-b border-border px-4 py-2 text-xs text-muted-foreground">{questionStatus}</p> : null}
         {!result && !busy && <p className="p-4 text-sm text-muted-foreground">{t('Run a query to see its result here.', '运行查询后在这里查看结果。')}</p>}
-        {result && !result.ok && <p role="alert" className="break-words p-4 text-sm text-destructive">{result.message ?? t('Ontop could not complete this request.', 'Ontop 无法完成本次请求。')}</p>}
+        {result && !result.ok && <p role="alert" className="break-words p-4 text-sm text-destructive">{chinese && result.message ? inChinese(result.message) : result.message ?? t('Ontop could not complete this request.', 'Ontop 无法完成本次请求。')}</p>}
         {result?.ok && result.kind === 'boolean' && <p role="status" className="p-4 font-mono text-sm">ASK · {String(result.value)}</p>}
         {result?.ok && result.plan && <pre className="max-h-96 overflow-auto p-4 text-xs leading-relaxed">{result.plan}</pre>}
         {result?.ok && result.columns && (
@@ -455,7 +513,22 @@ export function QueryPanel({
             </table>
           </div>
         )}
+        {result?.ok && result.warning ? (
+          <p role="note" data-query-warning="" className="border-t border-border bg-amber-500/10 px-4 py-2 text-xs text-amber-800 dark:text-amber-200">
+            {result.warning.startsWith('Something that several')
+              ? t(result.warning, '几个来源都有的东西会各算一次。要数有多少个，请用 COUNT(DISTINCT …)。')
+              : result.warning.startsWith('Without ')
+                ? t(result.warning, `${result.warning.slice(8, result.warning.indexOf(', which could not'))} 连不上，这次的答案不包含它。`)
+                : result.warning}
+          </p>
+        ) : null}
+        {result?.ok && result.uses ? (
+          <div className="border-t border-border p-4">
+            <QueryUsesCard uses={result.uses} chinese={chinese} />
+          </div>
+        ) : null}
       </section>
+      <ShareEndpoint request={request} chinese={chinese} />
     </div>
   )
 }

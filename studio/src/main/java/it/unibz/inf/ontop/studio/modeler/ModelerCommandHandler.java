@@ -65,7 +65,7 @@ public final class ModelerCommandHandler {
             sparql = "SELECT ?s WHERE { ?s a " + checked + " } LIMIT 5";
         }
         try {
-            ObjectNode res = StudioSourceSupport.runOntopOperation(candidate, "plan", sparql, dataDir);
+            ObjectNode res = StudioSourceSupport.runOntopOperation(root, candidate, "plan", sparql, dataDir);
             if (res.path("ok").asBoolean(false)) {
                 return res.put("sparql", sparql);
             }
@@ -73,7 +73,7 @@ public final class ModelerCommandHandler {
         } catch (Exception e) {
             return mapper.createObjectNode()
                     .put("ok", false)
-                    .put("message", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                    .put("message", e.getMessage() == null ? e.getClass().getSimpleName() : StudioToolValidationException.sanitizeSqlMessage(e.getMessage()));
         }
     }
 

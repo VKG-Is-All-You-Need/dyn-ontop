@@ -9,7 +9,7 @@
 | Markdown、纯文本 | 文档和段落对象，以文件名、行号与原文记录证据 |
 | PDF、Word | 从可选中文本的 PDF 读取页码与原文，从 Word `.docx` 和 `.doc` 读取段落，`.docx` 还保留表格行。每份文档支持 16 MiB，PDF 至多 100 页 |
 | Turtle、N-Triples、N-Quads、TriG、JSON-LD | 保留原有 IRI、文字类型、语言标签和已有命名图。JSON-LD 使用内联上下文 |
-| SPARQL 端点、Neo4j | 直接连接并读取可预览的 RDF 快照。Neo4j 通过官方 Query API 把节点标签、属性与关系转换为 RDF |
+| SPARQL 端点、Neo4j | SPARQL 端点可以[和项目一起实时查询](16-orca-desktop.md#连接另一个本体或外部-sparql-端点)，也可以读取可预览的 RDF 快照。Neo4j 通过官方 Query API 把节点标签、属性与关系转换为 RDF |
 | OWL 本体与 JDBC 数据源 | 沿用现有本体和 OBDA／R2RML 工作区形式，可与文件快照一起查询 |
 
 含本体声明的 Turtle 进入本体角色。可以用 `*.facts.ttl` 明确标记实例数据。业务应用可以将外部图谱导出为 RDF 后导入。外部 IRI 继续作为语义标识，JSON 和文本使用项目工作区内的来源标识。需要对齐两个领域模型时，保留原 IRI 并在本体中建立经审阅的等价或子类关系。

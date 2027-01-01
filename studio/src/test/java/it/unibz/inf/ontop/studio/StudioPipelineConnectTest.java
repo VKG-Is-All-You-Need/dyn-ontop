@@ -22,6 +22,7 @@ import static it.unibz.inf.ontop.studio.StudioRuntime.JSON;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /** Applying a table pipeline makes its rows part of the ontology once the staged mapping is published. */
@@ -137,6 +138,18 @@ public class StudioPipelineConnectTest {
         assertTrue(Files.exists(root.resolve(".dyontop/pipelines/marks.pipeline.draft.json")));
     }
 
+    @Test
+    public void anAgentMayAddAPipeline() throws Exception {
+        ObjectNode proposal = (ObjectNode) JSON.readTree(Files.readString(root.resolve(".dyontop/pipelines/marks.pipeline.json")));
+        proposal.put("id", "more-marks").put("name", "More marks");
+        ObjectNode result = PipelineCommandHandler.proposeAndApply(root, "more-marks", proposal, "more-marks", data);
+        assertTrue(result.toString(), result.path("connection").path("connected").asBoolean());
+        assertTrue(Files.exists(root.resolve(".dyontop/pipelines/more-marks.pipeline.json")));
+        ObjectNode partial = JSON.createObjectNode();
+        partial.putArray("removeNodeIds").add("rule");
+        assertThrows(IllegalArgumentException.class, () -> PipelineCommandHandler.proposeAndApply(root, "unknown", partial, "x", data));
+    }
+
     private void assertRefused(String reason) throws Exception {
         String mapping = Files.readString(root.resolve("ontology/read.obda"));
         String settings = Files.readString(root.resolve("ontology/database.properties"));
@@ -184,7 +197,7 @@ public class StudioPipelineConnectTest {
     }
 
     private Set<String> scores() throws Exception {
-        ObjectNode result = StudioSourceSupport.runOntopOperation(StudioSourceSupport.readProjectOntologyDraft(root), "query",
+        ObjectNode result = StudioSourceSupport.runOntopOperation(root, StudioSourceSupport.readProjectOntologyDraft(root), "query",
                 "SELECT ?s ?v WHERE { ?s <" + NS + "score> ?v }", data);
         assertTrue(result.toString(), result.path("ok").asBoolean(true));
         Set<String> found = new TreeSet<>();

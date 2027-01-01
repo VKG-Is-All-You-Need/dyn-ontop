@@ -55,6 +55,7 @@ final class SourceUsage {
     private static final Pattern READS = Pattern.compile("\\b(?:from|join)\\s+(" + NAME + ")(?!\\s*\\()", Pattern.CASE_INSENSITIVE);
     private static final Pattern FILLS = Pattern.compile("\\b(?:insert\\s+(?:or\\s+\\w+\\s+)?into|copy"
             + "|create\\s+(?:or\\s+replace\\s+)?(?:table|view)(?:\\s+if\\s+not\\s+exists)?)\\s+(" + NAME + ")", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ALIASED = Pattern.compile("(?<![.\\w\"`])(" + NAME + ")\\s+\"?[vV]\\d+\\b");
     private static final Pattern TEXT = Pattern.compile("'((?:[^']|'')*)'");
 
     private final Path root;
@@ -67,11 +68,14 @@ final class SourceUsage {
     private Model facts = new LinkedHashModel();
     private String factsPath = "";
     private SourceDescriptor database;
+    private List<AttachedDatabases.Attached> attached = List.of();
     /** Lower-case names of the tables in the project database, or null when it was not opened. */
     private Map<String, String> tables;
     /** What a pipeline wrote on the tables it made, by table name. */
     private final Map<String, JsonNode> pipelineTables = new HashMap<>();
     private List<ObdaDocumentCodec.ParsedTriplesMap> draftMappings = List.of();
+    /** What each graph file or document contributes to the facts, by source id. */
+    private final Map<String, Set<Resource>> contributed = new HashMap<>();
 
     private SourceUsage(Path root, Path dataDir, ObjectMapper mapper) throws Exception {
         this.root = root;
@@ -80,15 +84,24 @@ final class SourceUsage {
         this.sources = SourceManifestStore.listData(root, mapper);
     }
 
-    static ObjectNode report(Path root, Path dataDir, ObjectMapper mapper) throws Exception {
+    static SourceUsage read(Path root, Path dataDir, ObjectMapper mapper) throws Exception {
         SourceUsage usage = new SourceUsage(root, dataDir, mapper);
         usage.readProject();
         for (SourceDescriptor source : usage.sources) usage.paths.put(source.id(), mapper.createArrayNode());
+        for (SourceDescriptor source : usage.sources) {
+            if ("sparql-http".equals(source.adapter()) && source.enabled()) usage.path(source, "endpoint", "active");
+        }
         usage.followDatabase();
         usage.followFiles();
         usage.followFacts();
         usage.followPipelines();
+        return usage;
+    }
 
+    Model facts() { return facts; }
+
+    static ObjectNode report(Path root, Path dataDir, ObjectMapper mapper) throws Exception {
+        SourceUsage usage = read(root, dataDir, mapper);
         ObjectNode out = mapper.createObjectNode().put("ok", true);
         ObjectNode bySource = out.putObject("sources");
         usage.paths.forEach((id, found) -> {
@@ -133,6 +146,7 @@ final class SourceUsage {
         } catch (Exception ignored) {
             // The facts can also come from a linked workspace archive.
         }
+        attached = AttachedDatabases.list(root);
         String url = StudioSourceSupport.readProjectDefaults(root).path("jdbc").path("jdbcUrl").asText("");
         if (url.isBlank()) return;
         String key = SourceManifestStore.databaseKey(root, url);
@@ -165,6 +179,18 @@ final class SourceUsage {
     }
 
     private void followDatabase() {
+        for (AttachedDatabases.Attached other : attached) {
+            if (!paths.containsKey(other.source.id())) continue;
+            Map<String, List<ObdaDocumentCodec.ParsedTriplesMap>> read = new LinkedHashMap<>();
+            for (var mapping : mappings) {
+                for (String table : tablesOf(other, mapping.sourceSql)) read.computeIfAbsent(table, name -> new ArrayList<>()).add(mapping);
+            }
+            read.forEach((table, used) -> {
+                ObjectNode path = path(other.source, "database", "active");
+                step(path, "table", table);
+                finish(path, used);
+            });
+        }
         if (database == null) return;
         Map<String, String> read = new LinkedHashMap<>();
         for (var mapping : mappings) {
@@ -245,8 +271,7 @@ final class SourceUsage {
     private void followFacts() {
         for (SourceDescriptor source : sources) {
             String file = source.config().path("path").asText("");
-            boolean isFacts = "auto-kg-facts".equals(source.id()) || !file.isBlank() && file.equals(factsPath);
-            if (isFacts) {
+            if (isFacts(source)) {
                 if (facts.isEmpty()) continue;
                 ObjectNode path = path(source, "facts", "active").put("facts", facts.size());
                 examples(path, facts);
@@ -257,6 +282,11 @@ final class SourceUsage {
             if (source.kind() == SourceKind.EXTERNAL_KG) sharedFacts(source, file);
             else if (source.kind() == SourceKind.UNSTRUCTURED_CORPUS) citedFacts(source, file);
         }
+    }
+
+    private boolean isFacts(SourceDescriptor source) {
+        String file = source.config().path("path").asText("");
+        return "auto-kg-facts".equals(source.id()) || !file.isBlank() && file.equals(factsPath);
     }
 
     /** A graph file is in use when its statements are also in the project's facts. */
@@ -274,6 +304,7 @@ final class SourceUsage {
             if (facts.contains(fact.getSubject(), fact.getPredicate(), fact.getObject())) shared.add(fact);
         }
         if (shared.isEmpty()) return;
+        contributed.put(source.id(), new LinkedHashSet<>(shared.subjects()));
         ObjectNode path = path(source, "copied", "active").put("facts", shared.size()).put("total", graph.size());
         step(path, "facts", factsPath.isBlank() ? "facts.nq" : factsPath);
         examples(path, shared);
@@ -305,6 +336,7 @@ final class SourceUsage {
         }
         for (Resource place : places) shown.addAll(facts.filter(place, null, null));
         if (places.isEmpty()) return;
+        contributed.put(source.id(), derived);
         ObjectNode path = path(source, "cited", "active").put("facts", Math.max(1, derived.size()));
         step(path, "facts", factsPath.isBlank() ? "facts.nq" : factsPath);
         examples(path, shown);
@@ -476,15 +508,116 @@ final class SourceUsage {
         return types;
     }
 
+    /**
+     * The data one query reads.
+     * @param plan the SQL it was turned into, @param subjects the things in the facts file that its patterns match
+     */
+    ArrayNode behind(String plan, Set<Resource> subjects) {
+        Map<String, Set<String>> found = new LinkedHashMap<>();
+        for (SourceDescriptor source : sources) {
+            String file = source.config().path("path").asText("");
+            if (!file.isBlank() && source.kind() != SourceKind.VKG_RELATIONAL && names(plan, file, root)) {
+                found.computeIfAbsent(source.id(), id -> new LinkedHashSet<>());
+            }
+        }
+        for (AttachedDatabases.Attached other : attached) {
+            for (String table : tablesOf(other, plan)) found.computeIfAbsent(other.source.id(), id -> new LinkedHashSet<>()).add(table);
+        }
+        for (String table : tablesInPlan(plan)) {
+            Set<String> origins = originsOf(table);
+            if (origins.isEmpty() && database != null) origins = Set.of(database.id());
+            for (String origin : origins) found.computeIfAbsent(origin, id -> new LinkedHashSet<>()).add(table);
+        }
+        if (!subjects.isEmpty()) {
+            Set<Resource> explained = new LinkedHashSet<>();
+            contributed.forEach((id, things) -> {
+                Set<Resource> used = new LinkedHashSet<>(things);
+                used.retainAll(subjects);
+                if (used.isEmpty()) return;
+                explained.addAll(used);
+                found.computeIfAbsent(id, key -> new LinkedHashSet<>());
+            });
+            if (!explained.containsAll(subjects)) {
+                for (SourceDescriptor source : sources) {
+                    if (isFacts(source)) found.computeIfAbsent(source.id(), id -> new LinkedHashSet<>());
+                }
+            }
+        }
+        ArrayNode out = mapper.createArrayNode();
+        for (SourceDescriptor source : sources) {
+            if (!found.containsKey(source.id())) continue;
+            ArrayNode via = out.addObject().put("id", source.id()).put("label", source.label())
+                    .put("category", source.kind().wireId()).putArray("tables");
+            found.get(source.id()).forEach(via::add);
+        }
+        return out;
+    }
+
+    /** The files whose rows were copied into a table, by a load script or a pipeline. */
+    private Set<String> originsOf(String table) {
+        Set<String> origins = new LinkedHashSet<>();
+        paths.forEach((id, found) -> {
+            for (JsonNode path : found) {
+                if (!"load".equals(path.path("kind").asText())) continue;
+                for (JsonNode step : path.path("steps")) {
+                    if ("table".equals(step.path("type").asText()) && table.equalsIgnoreCase(step.path("label").asText())) origins.add(id);
+                }
+            }
+        });
+        pipelineTables.forEach((name, made) -> {
+            if (!table.equalsIgnoreCase(name)) return;
+            try {
+                PipelineSpec pipeline = read(PipelineStore.pipelinePath(root, made.path("pipeline").asText()));
+                for (PipelineSpec.PipelineNode node : pipeline == null ? List.<PipelineSpec.PipelineNode>of() : pipeline.nodes) {
+                    String id = node.config.path("sourceId").asText("");
+                    if (node.id.equals(made.path("node").asText()) && paths.containsKey(id)) origins.add(id);
+                }
+            } catch (Exception ignored) {
+                // The table is then reported as part of the database.
+            }
+        });
+        return origins;
+    }
+
+    private Set<String> tablesInPlan(String plan) {
+        Set<String> found = tablesIn(plan);
+        if (tables != null) found.removeIf(name -> !tables.containsKey(name.toLowerCase(Locale.ROOT)));
+        return found;
+    }
+
     private static boolean isLens(String table) {
         return table.toLowerCase(Locale.ROOT).startsWith("p_") && table.contains("__");
     }
 
-    private static Set<String> tablesIn(String sql) {
+    /** The tables of the project's own database; those of other databases start with the name of the database. */
+    private Set<String> tablesIn(String sql) {
         Set<String> found = new LinkedHashSet<>();
-        Matcher reads = READS.matcher(sql == null ? "" : TEXT.matcher(sql).replaceAll("''"));
-        while (reads.find()) found.add(lastPart(reads.group(1)));
+        for (String name : relationsIn(sql)) {
+            if (attached.stream().noneMatch(other -> firstPart(name).equalsIgnoreCase(other.name) && name.indexOf('.') > 0)) found.add(lastPart(name));
+        }
         return found;
+    }
+
+    private static Set<String> tablesOf(AttachedDatabases.Attached other, String sql) {
+        Set<String> found = new LinkedHashSet<>();
+        for (String name : relationsIn(sql)) if (name.indexOf('.') > 0 && firstPart(name).equalsIgnoreCase(other.name)) found.add(lastPart(name));
+        return found;
+    }
+
+    /** Every table name in SQL. Ontop gives the tables of its own SQL an alias such as V1, also when several follow one FROM. */
+    private static Set<String> relationsIn(String sql) {
+        String text = sql == null ? "" : TEXT.matcher(sql).replaceAll("''");
+        Set<String> found = new LinkedHashSet<>();
+        for (Pattern pattern : List.of(READS, ALIASED)) {
+            Matcher names = pattern.matcher(text);
+            while (names.find()) found.add(names.group(1));
+        }
+        return found;
+    }
+
+    private static String firstPart(String name) {
+        Matcher part = Pattern.compile("^(?:\"([^\"]+)\"|`([^`]+)`|([\\w$]+))").matcher(name);
+        return !part.find() ? name : part.group(1) != null ? part.group(1) : part.group(2) != null ? part.group(2) : part.group(3);
     }
 
     private static String lastPart(String name) {

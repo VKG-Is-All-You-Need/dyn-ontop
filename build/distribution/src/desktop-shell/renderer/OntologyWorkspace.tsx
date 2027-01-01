@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDownRight, CircleCheck, FolderOpen, Play, Search } from 'lucide-react'
+import { ArrowDownRight, CircleCheck, FolderOpen, Play, Search, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -12,6 +12,7 @@ import { setOntologyWorkbenchRoute } from './ontology-ui-bridge'
 import { useOntologyDrafts } from './common/use-ontology-drafts'
 import { OntologyModelerPane } from './modeler/OntologyModelerPane'
 import type { WorkbenchContextCapsule } from './context-bus/workbench-context-bus'
+import type { QueryUses } from './questions/question-types'
 
 type Value = string | boolean
 type Parameter = { name: string; datatype: string; required: boolean }
@@ -35,12 +36,20 @@ export type Result = Partial<Scene> & {
   canceled?: boolean
   configured?: boolean
   graphAvailable?: boolean
+  hasActions?: boolean
+  /** The project's own database is a server and may need a password. */
+  databaseServer?: boolean
   config?: ProjectConfig
   revision?: string
   content?: string
   inherited?: boolean
   sample?: boolean
   connected?: boolean
+  /** The class that was searched for by its name, how many of its objects are here, and how many there are. -1: not counted. */
+  class?: string
+  classLabel?: string
+  found?: number
+  total?: number
   fields?: Field[]
   reviewId?: string
   reviewAction?: string
@@ -56,6 +65,10 @@ export type Result = Partial<Scene> & {
   columns?: string[]
   rows?: ({ value?: string } | null)[][]
   truncated?: boolean
+  uses?: QueryUses
+  /** What to keep in mind about this answer. */
+  warning?: string
+  sparqlAddresses?: string[]
   url?: string
   sparql?: string
   actionUrl?: string
@@ -70,7 +83,7 @@ export type Result = Partial<Scene> & {
 }
 type Operation = 'project-config' | 'save-config' | 'read-config-file' | 'save-config-file' | 'save-role-file' | 'create-starter-workspace' | 'list-project-files' | 'open' | 'graph' | 'object' | 'neighbors' | 'database-password' | 'connect' | 'suggest' | 'preflight' | 'apply' |
   'upload-project-file-begin' | 'upload-project-file-chunk' | 'upload-project-file-commit' | 'upload-project-file-abort' |
-  'query' | 'plan' | 'runtime-status' | 'start-sparql' | 'stop-sparql' | 'start-actions' | 'stop-actions' |
+  'query' | 'plan' | 'questions-list' | 'triples-start' | 'triples-status' | 'triples-read' | 'questions' | 'question-save' | 'runtime-status' | 'start-sparql' | 'stop-sparql' | 'start-actions' | 'stop-actions' |
   'preview-import' | 'import-workspace' |
   'sources-list' | 'sources-save' | 'source-secret' | 'source-probe' | 'source-catalog' | 'source-sample' | 'source-usage' |
   'pipeline-list' | 'pipeline-load' | 'pipeline-save' | 'pipeline-create' | 'pipeline-rename' | 'pipeline-delete' | 'pipeline-override-save' | 'pipeline-draft-read' |
@@ -90,8 +103,10 @@ declare global {
 }
 
 const empty: Scene = { nodes: [], edges: [] }
+type OnlyClass = { iri: string; label: string; found?: number; total?: number }
 const isEvidence = (node: ObjectNode): boolean =>
-  node.type.startsWith('https://example.org/dy-ontop/source/model/')
+  node.type.startsWith('https://example.org/dy-ontop/source/model/') || node.type.startsWith('http://www.w3.org/ns/prov#')
+  || node.type === 'http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement'
 const displayName = (identifier: string): string =>
   identifier.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').replace(/^./, first => first.toUpperCase())
 
@@ -145,6 +160,10 @@ export default function OntologyWorkspace({
   const [active, setActive] = useState('config')
   const tabChosenRef = useRef(false)
   const [showEvidence, setShowEvidence] = useState(false)
+  // The address of an Action service that was started here but asks for a token.
+  const [tokenFor, setTokenFor] = useState('')
+  const trial = Boolean(project?.config?.files.server)
+  const hasActions = Boolean(project?.hasActions || project?.config?.actionEndpoint || trial)
   const [openDialog, setOpenDialog] = useState(false)
   const [workspacePath, setWorkspacePath] = useState('')
   const [projectArchives, setProjectArchives] = useState<string[]>([])
@@ -159,10 +178,19 @@ export default function OntologyWorkspace({
   }, [scene, showEvidence, hasEvidence])
   const selected = visible.nodes.find(node => node.iri === selection)
 
-  const refresh = useCallback(async (query = '', preserveSelection = false, fresh = false) => {
+  // Only the objects of one class are shown, and the search looks among them.
+  const [only, setOnly] = useState<OnlyClass | null>(null)
+  const latest = useRef(0)
+  const refresh = useCallback(async (query = '', preserveSelection = false, fresh = false, within: OnlyClass | null = null) => {
+    const turn = ++latest.current
     setPending(true)
     setFailure('')
-    const result = await request('graph', { search: query, ...(fresh ? { fresh } : {}) })
+    setOnly(within)
+    const result = await request('graph', { search: query, ...(within ? { type: within.iri } : {}), ...(fresh ? { fresh } : {}) })
+    if (turn !== latest.current) return // a later request is on its way
+    if (result.ok && within) setOnly({ ...within, found: result.found, total: result.total })
+    else if (result.ok && result.class) setOnly({ iri: result.class, label: result.classLabel ?? '', found: result.found, total: result.total })
+    if (result.ok && result.warning && !result.nodes?.length) setFailure(result.warning)
     setExample(result.sample === true)
     if (result.ok && result.nodes && result.edges) {
       setService(current => result.connected ? Math.max(1, current) : 0)
@@ -269,9 +297,14 @@ export default function OntologyWorkspace({
         <span className="mr-auto max-w-52 truncate text-xs text-muted-foreground" title={project?.config?.workspace}>
           {project?.config?.workspace ?? ''}
         </span>
-        {active === 'graph' && <form className="flex gap-1" onSubmit={event => { event.preventDefault(); void refresh(search, false, true) }}>
-          <Input value={search} onChange={event => setSearch(event.target.value)} aria-label={t('Find an object', '查找对象')} placeholder={t('Find an object', '查找对象')} />
-          <Button type="submit" size="icon" variant="outline" disabled={pending} aria-label={t('Search', '搜索')}><Search size={15} /></Button>
+        {active === 'graph' && only && <span data-only-class={only.iri} className="inline-flex items-center gap-1.5 rounded-full border border-blue-400 bg-blue-500/10 px-3 py-1 text-sm text-blue-700 dark:text-blue-300">
+          {t('Only', '只看')} {only.label}
+          {(only.total ?? -1) > 0 && <span className="text-xs opacity-80">{(only.found ?? 0) < only.total! ? t(`${only.found} of ${only.total}`, `共 ${only.total} 个，先显示 ${only.found} 个`) : t(`${only.total}`, `共 ${only.total} 个`)}</span>}
+          <button type="button" aria-label={t('Show all classes', '不限类别')} className="rounded-full p-0.5 hover:bg-blue-500/20" onClick={() => { setSearch(''); void refresh() }}><X size={13} /></button>
+        </span>}
+        {active === 'graph' && <form className="flex gap-1" onSubmit={event => { event.preventDefault(); void refresh(search, false, true, only) }}>
+          <Input value={search} onChange={event => setSearch(event.target.value)} aria-label={t('Find an object', '查找对象')} placeholder={only ? t(`Find in ${only.label}`, `在${only.label}里找`) : t('Find an object', '查找对象')} />
+          <Button type="submit" size="icon" variant="outline" aria-label={t('Search', '搜索')}><Search size={15} /></Button>
         </form>}
         {(active === 'config' || project?.config?.workspace) && <Button variant="outline" disabled={!project?.ok || pending} onClick={() => void choose()}><FolderOpen size={15} />{t('Link workspace ZIP', '打开工作区包')}</Button>}
       </div>}
@@ -291,7 +324,12 @@ export default function OntologyWorkspace({
           <div className="grid min-h-0 flex-1 grid-cols-1 overflow-auto md:grid-cols-[minmax(0,1fr)_minmax(290px,340px)] md:overflow-hidden">
         <section aria-label={t('Business relationships', '业务关系')} className="relative min-h-[310px] overflow-hidden md:min-h-0">
           {visible.nodes.length ? <OntologyGraph key={`${graphKey}-${showEvidence}`} scene={visible} selected={selection} onSelect={select} />
-            : !pending && (search.trim()
+            : !pending && !failure && (only && !search.trim()
+              ? <div data-class-empty="" className="absolute inset-x-5 top-16 space-y-3 text-center text-sm text-muted-foreground">
+                <p>{t(`${only.label} has no data yet.`, `“${only.label}”还没有数据。`)}</p>
+                <Button size="sm" variant="outline" onClick={() => setOntologyWorkbenchRoute(projectId, { module: 'sources' })}>{t('Add data', '去添加数据')}</Button>
+              </div>
+              : search.trim()
               ? <p className="absolute inset-x-5 top-16 text-center text-sm text-muted-foreground">{t('No objects matched. Clear the search to see the workspace.', '没有匹配的对象。清空搜索可查看全部。')}</p>
               : <div data-ontology-no-objects="" className="absolute inset-x-5 top-16 space-y-3 text-center text-sm text-muted-foreground">
                 <p>{t('The model is ready, but it has no data yet.', '模型已经有了，还没有数据。')}</p>
@@ -317,11 +355,13 @@ export default function OntologyWorkspace({
         </section>
         <aside className="min-w-0 space-y-5 overflow-auto border-t border-border bg-card/55 p-4 md:border-l md:border-t-0">
           {selected && <ObjectInspector key={selected.iri} request={request} node={selected} chinese={chinese} service={service}
+            trial={trial} hasActions={hasActions} onStarted={() => setService(current => current + 1)} onNeedsToken={setTokenFor}
             related={visible.edges.filter(edge => edge.source === selection || edge.target === selection)
               .map(edge => ({ label: edge.label, node: visible.nodes.find(node => node.iri === (edge.source === selection ? edge.target : edge.source)) }))}
-            onFollow={() => void follow(selected)} onSelect={select} onApplied={() => void refresh(search, true)} />}
-          <ActionConnection key={project?.revision} request={request} defaultEndpoint={project?.config?.actionEndpoint} chinese={chinese} connected={service > 0} onConnect={() => setService(current => current + 1)} />
-          {!example && <DatabaseAccess request={request} chinese={chinese} onConnect={() => void refresh(search, true)} />}
+            onFollow={() => void follow(selected)} onSelect={select} onApplied={() => void refresh(search, true, false, only)} />}
+          {(trial ? tokenFor !== '' : hasActions) && <ActionConnection key={`${project?.revision}-${tokenFor}`} request={request} defaultEndpoint={tokenFor || project?.config?.actionEndpoint} chinese={chinese}
+            title={t('Connect an Action service', '连接 Action 服务')} connected={service > 0} onConnect={() => setService(current => current + 1)} />}
+          {!example && project?.databaseServer && <DatabaseAccess key={failure ? 'failed' : 'fine'} open={failure !== ''} request={request} chinese={chinese} onConnect={() => void refresh(search, true, false, only)} />}
         </aside>
           </div>
         </TabsContent>
@@ -333,10 +373,10 @@ export default function OntologyWorkspace({
             chinese={chinese}
             graphAvailable={Boolean(project?.graphAvailable)}
             onSendCapsule={onSendCapsule}
-            onExploreInstances={label => {
-              setSearch(label)
+            onExploreInstances={(iri, label) => {
+              setSearch('')
               setActive('graph')
-              if (project?.graphAvailable) void refresh(label)
+              if (project?.graphAvailable) void refresh('', false, false, { iri, label })
             }}
           />
         </TabsContent>
@@ -367,6 +407,10 @@ export default function OntologyWorkspace({
                 setActive('config')
               }
             }} />}
+          {trial && <div className="max-w-xl px-6 pb-6">
+            <ActionConnection key={project?.revision} request={request} defaultEndpoint={project?.config?.actionEndpoint} chinese={chinese}
+              title={t('Use an Action service that runs elsewhere', '改用部署在别处的动作服务')} connected={service > 0} onConnect={() => setService(current => current + 1)} />
+          </div>}
           {project && !project.ok && <div className="space-y-3 p-6">
             <p role="alert" className="text-sm text-destructive">{project.message}</p>
             <Button variant="outline" onClick={() => void load()}>{t('Reload project', '重新读取项目')}</Button>
@@ -440,11 +484,12 @@ export default function OntologyWorkspace({
   )
 }
 
-function DatabaseAccess({ request, chinese, onConnect }: { request: Request; chinese: boolean; onConnect: () => void }): React.JSX.Element {
+function DatabaseAccess({ request, chinese, open, onConnect }: { request: Request; chinese: boolean; open: boolean; onConnect: () => void }): React.JSX.Element {
   const [password, setPassword] = useState('')
   return (
-    <details className="rounded-lg border border-border px-3 py-2">
+    <details open={open} data-database-access="" className="rounded-lg border border-border px-3 py-2">
       <summary className="cursor-pointer text-sm font-medium">{chinese ? '数据库密码' : 'Database password'}</summary>
+      <p className="mt-2 text-xs text-muted-foreground">{chinese ? '项目的数据库在服务器上。需要密码时在这里输入，只用于这次打开。' : "The project's database is on a server. Enter its password here if it asks for one. It is kept for this session only."}</p>
       <form className="mt-3 space-y-2" onSubmit={async event => {
         event.preventDefault()
         const result = await request('database-password', { password })
@@ -461,8 +506,9 @@ function DatabaseAccess({ request, chinese, onConnect }: { request: Request; chi
   )
 }
 
-function ActionConnection({ request, defaultEndpoint, chinese, connected, onConnect }: {
+function ActionConnection({ request, title, defaultEndpoint, chinese, connected, onConnect }: {
   request: Request
+  title: string
   defaultEndpoint?: string
   chinese: boolean; connected: boolean; onConnect: () => void
 }): React.JSX.Element {
@@ -471,10 +517,10 @@ function ActionConnection({ request, defaultEndpoint, chinese, connected, onConn
   const [feedback, setFeedback] = useState('')
   const [busy, setBusy] = useState(false)
   return (
-    <details className="rounded-lg border border-border px-3 py-2">
+    <details data-action-connection="" className="rounded-lg border border-border px-3 py-2">
       <summary className="cursor-pointer text-sm font-medium">{connected
         ? chinese ? 'Action 服务已连接' : 'Action service connected'
-        : chinese ? '连接 Action 服务' : 'Connect an Action service'}</summary>
+        : title}</summary>
       <form className="mt-3 space-y-2" onSubmit={async event => {
         event.preventDefault()
         setFeedback('')
@@ -502,11 +548,16 @@ function ActionConnection({ request, defaultEndpoint, chinese, connected, onConn
   )
 }
 
-function ObjectInspector({ request, node, related, service, chinese, onFollow, onSelect, onApplied }: {
+function ObjectInspector({ request, node, related, service, trial, hasActions, onStarted, onNeedsToken, chinese, onFollow, onSelect, onApplied }: {
   request: Request
   node: ObjectNode
   related: { label: string; node?: ObjectNode }[]
   service: number
+  /** The project says how to run its Actions, so they can be tried from here. */
+  trial: boolean
+  hasActions: boolean
+  onStarted: () => void
+  onNeedsToken: (address: string) => void
   chinese: boolean
   onFollow: () => void
   onSelect: (iri: string) => void
@@ -517,8 +568,22 @@ function ObjectInspector({ request, node, related, service, chinese, onFollow, o
   const [action, setAction] = useState<Suggestion>()
   const [receipt, setReceipt] = useState('')
   const [revision, setRevision] = useState(0)
+  const [starting, setStarting] = useState(false)
+  const [startFailure, setStartFailure] = useState('')
   const t = (en: string, zh: string): string => chinese ? zh : en
   const connected = service > 0
+
+  async function start(): Promise<void> {
+    setStarting(true)
+    setStartFailure('')
+    const result = await request('start-actions')
+    setStarting(false)
+    if (result.ok && result.connected) onStarted()
+    else {
+      if (result.ok) onNeedsToken(result.url ?? '')
+      setStartFailure(result.message ?? t('The Action service needs an access token. Connect it below.', '动作服务需要访问令牌，请在下方连接。'))
+    }
+  }
 
   useEffect(() => {
     let current = true
@@ -541,9 +606,14 @@ function ObjectInspector({ request, node, related, service, chinese, onFollow, o
         {node.state && <p className="mt-1 text-sm text-muted-foreground">{node.state}</p>}
       </div>
       {receipt && <p role="status" className="break-words rounded-lg border border-emerald-600/40 p-3 text-sm"><CircleCheck size={15} className="mr-1 inline text-emerald-600" />{t('Action applied. Receipt', '动作已执行。回执')} {receipt}</p>}
-      <section className="space-y-2">
+      {(hasActions || connected) && <section className="space-y-2">
         <h4 className="text-sm font-semibold">{t('Actions on this object', '此对象的动作')}</h4>
-        {!connected && <p className="text-sm text-muted-foreground">{t('Connect a published Action service to check what can run here.', '连接已发布的 Action 服务，查看此对象可执行的动作。')}</p>}
+        {!connected && !trial && <p className="text-sm text-muted-foreground">{t('Connect a published Action service to check what can run here.', '连接已发布的 Action 服务，查看此对象可执行的动作。')}</p>}
+        {!connected && trial && <div className="space-y-2" data-action-trial="">
+          <p className="text-sm text-muted-foreground">{t('Start the Actions to see what can be done with this object.', '启动后可以看到能对这个对象做什么。执行前会先检查，再由你确认。')}</p>
+          <Button size="sm" disabled={starting} onClick={() => void start()}><Play size={13} />{starting ? t('Starting…', '正在启动…') : t('Start Actions', '启动动作')}</Button>
+          {startFailure && <p role="alert" className="break-words text-sm text-destructive">{startFailure}</p>}
+        </div>}
         {connected && !actions && <p role="status" className="text-sm">{t('Checking permissions and conditions…', '正在检查权限和前置条件…')}</p>}
         {connected && actions?.ok && !actions.response?.suggestions?.length && <p className="text-sm text-muted-foreground">{t('No published Actions for this object.', '这个对象没有已发布的动作。')}</p>}
         {connected && actions && !actions.ok && <p role="alert" className="text-sm text-destructive">{actions.message ?? t('Action availability could not be checked.', '无法检查动作可用性。')}</p>}
@@ -560,7 +630,7 @@ function ObjectInspector({ request, node, related, service, chinese, onFollow, o
         {action && actions?.response?.ontology && <ActionForm request={request} key={action.actionType.apiName} action={action}
           ontology={actions.response.ontology} chinese={chinese}
           onApplied={id => { setReceipt(id); setAction(undefined); setRevision(n => n + 1); onApplied() }} />}
-      </section>
+      </section>}
       <section className="space-y-2">
         <h4 className="text-sm font-semibold">{t('Relationships', '业务关系')}</h4>
         {related.map(({ label, node: neighbor }) => neighbor && (

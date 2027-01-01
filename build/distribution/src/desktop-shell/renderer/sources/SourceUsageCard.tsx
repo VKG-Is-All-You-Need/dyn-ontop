@@ -16,7 +16,7 @@ export type UsageStep = {
 }
 
 export type UsagePath = {
-  kind: 'database' | 'mapping' | 'load' | 'facts' | 'copied' | 'cited' | 'pipeline'
+  kind: 'endpoint' | 'database' | 'mapping' | 'load' | 'facts' | 'copied' | 'cited' | 'pipeline'
   state: 'active' | 'pending'
   steps: UsageStep[]
   classes: { iri: string; label: string; modeled: boolean }[]
@@ -138,6 +138,7 @@ export function SourceUsageCard({
 
   const pathTitle = (path: UsagePath): string => {
     switch (path.kind) {
+      case 'endpoint': return t('Asked directly at each query, together with the project', '查询时直接去问它，和项目里的数据一起回答')
       case 'load': return t('Loaded into the project database, then mapped', '先导入项目数据库，再映射到本体')
       case 'database': return t('Table mapped to the ontology', '表映射到本体')
       case 'mapping': return t('Mapped to the ontology', '直接映射到本体')
@@ -169,7 +170,7 @@ export function SourceUsageCard({
       case 'table-missing': return t('The mapping reads this table, but the database does not have it.', '映射要读这张表，但数据库里没有。')
       case 'file-newer': return t('The file changed after the database did. Load it again to use the new content.', '文件比数据库更新，要重新导入才会用上新内容。')
       default:
-        return path.classes.length === 0 && path.kind !== 'cited' && path.state === 'active'
+        return path.classes.length === 0 && path.kind !== 'endpoint' && path.kind !== 'cited' && path.state === 'active'
           ? t('Can be queried, but does not belong to any class of the ontology yet.', '能查询到，但还没有归到本体的任何一个类。')
           : ''
     }

@@ -23,7 +23,8 @@ function launch(java, args, { env, ready, cleanup, secrets = [] }) {
   const runtime = {
     url: '',
     get running() { return !child.killed && child.exitCode === null && child.signalCode === null; },
-    stop() { if (this.running) child.kill(); }
+    stop() { if (this.running) child.kill(); },
+    closed: new Promise(done => { child.once('close', done); child.once('error', done); })
   };
   let message = '';
   runtime.ready = new Promise(resolve => {

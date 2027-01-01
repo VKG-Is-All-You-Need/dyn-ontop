@@ -104,7 +104,7 @@ export function ConceptInspector({
   stacked?: boolean
   onApplyOps: (ops: Record<string, unknown>[]) => Promise<void>
   onSaveRaw: (role: 'ontology' | 'mapping' | 'shapes', content: string) => Promise<void>
-  onExploreInstances: (label: string) => void
+  onExploreInstances: (iri: string, label: string) => void
 }): React.JSX.Element {
   const t = (en: string, zh: string): string => (chinese ? zh : en)
   const monacoTheme = useMonacoTheme()
@@ -578,7 +578,7 @@ export function ConceptInspector({
               variant="ghost"
               className="h-6 px-2 text-xs"
               data-modeler-explore-instances=""
-              onClick={() => onExploreInstances(selectedNode.label)}
+              onClick={() => onExploreInstances(selectedNode.iri, selectedNode.label)}
             >
               <Compass size={12} />
               {t('Explore Instances', '探索该类实例')}

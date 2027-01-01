@@ -162,9 +162,15 @@ public final class ExtractionStore {
     private static void withdrawMissing(Path root, PipelineSpec spec, ObjectNode review, ObjectMapper mapper) throws Exception {
         ObjectNode saved = load(root, spec.id, mapper);
         if (saved == null) return;
+        java.util.Map<String, String> now = new java.util.HashMap<>();
+        review.path("choices").forEach(choice -> now.put(choice.path("choiceId").asText(), choice.path("factsNQuads").asText()));
         java.util.Set<String> gone = new java.util.LinkedHashSet<>();
-        saved.path("review").path("choices").forEach(choice -> gone.add(choice.path("choiceId").asText()));
-        review.path("choices").forEach(choice -> gone.remove(choice.path("choiceId").asText()));
+        for (JsonNode choice : saved.path("review").path("choices")) {
+            String id = choice.path("choiceId").asText();
+            // The same entry may be about another object now, such as one of a database connected since.
+            if (!now.containsKey(id) || !StudioSourceSupport.readFactsNQuads(now.get(id))
+                    .equals(StudioSourceSupport.readFactsNQuads(choice.path("factsNQuads").asText()))) gone.add(id);
+        }
         if (!gone.isEmpty()) withdraw(root, spec, saved.path("review").path("choices"), gone, mapper);
     }
 

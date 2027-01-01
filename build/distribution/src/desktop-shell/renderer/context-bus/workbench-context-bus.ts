@@ -37,7 +37,7 @@ const CAPSULE_MARKER = '@ContextCapsule[dyontop v1]'
 export type WorkbenchContextCapsule = {
   projectId: string
   projectName?: string
-  module: 'sources' | 'pipeline' | 'ontology' | 'actions'
+  module: 'sources' | 'pipeline' | 'ontology' | 'actions' | 'questions'
   kind:
     | 'source'
     | 'profile'

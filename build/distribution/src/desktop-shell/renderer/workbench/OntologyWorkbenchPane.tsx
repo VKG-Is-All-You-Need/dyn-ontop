@@ -8,6 +8,7 @@ import {
   Database,
   GitBranch,
   Layers,
+  ListChecks,
   PlayCircle
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -38,6 +39,8 @@ import {
 import type { DataWindowRow } from '../pipeline/pipeline-types'
 import OntologyWorkspace, { type Request, type Result } from '../OntologyWorkspace'
 import { ActionsFunctionsPane } from '../actions/ActionsFunctionsPane'
+import { QuestionsPane } from '../questions/QuestionsPane'
+import type { QuestionReport } from '../questions/question-types'
 
 const MODULE_TABS: readonly {
   id: OntologyWorkbenchModule
@@ -48,7 +51,8 @@ const MODULE_TABS: readonly {
   { id: 'ontology', en: 'Ontology', zh: '本体', icon: GitBranch },
   { id: 'actions', en: 'Actions and functions', zh: '动作与函数', icon: PlayCircle },
   { id: 'sources', en: 'Data Sources', zh: '数据源', icon: Database },
-  { id: 'pipeline', en: 'Data preparation', zh: '数据加工', icon: Layers }
+  { id: 'pipeline', en: 'Data preparation', zh: '数据加工', icon: Layers },
+  { id: 'questions', en: 'Test questions', zh: '考题', icon: ListChecks }
 ]
 
 async function requestForProject(
@@ -91,6 +95,7 @@ export function OntologyWorkbenchPane({
   const activeModule: OntologyWorkbenchModule = route?.module ?? 'ontology'
   const innerTab: OntologyWorkbenchTab = route?.innerTab ?? 'modeler'
   const [sourceCount, setSourceCount] = useState<number | null>(null)
+  const [questionTrouble, setQuestionTrouble] = useState(0)
   const [projectInfo, setProjectInfo] = useState<Result>()
   const [statusMessage, setStatusMessage] = useState('')
   const [agentBusy, setAgentBusy] = useState(false)
@@ -125,6 +130,17 @@ export function OntologyWorkbenchPane({
     }, 600)
     return () => window.clearTimeout(timer)
   }, [drafts?.revision, isActive, publishedSeq, request])
+
+  // Publishing can change answers, so the saved questions are checked then, whatever page is open.
+  useEffect(() => {
+    if (!isActive || publishedSeq === 0) return
+    void (async () => {
+      const list = (await request('questions-list')) as unknown as QuestionReport
+      if (!list.questions?.length) return
+      const report = (await request('questions')) as unknown as QuestionReport
+      if (report.ok) setQuestionTrouble((report.changed ?? 0) + (report.failed ?? 0))
+    })()
+  }, [isActive, publishedSeq, request])
 
   const shownPublishRef = useRef(publishedSeq)
   useEffect(() => {
@@ -482,6 +498,11 @@ export function OntologyWorkbenchPane({
                 {(id === 'ontology' && drafts?.ontology) || (id === 'actions' && drafts?.actionsDraft) ? (
                   <span className="size-1.5 rounded-full bg-amber-500" title={t('Has unpublished changes', '有未发布的修改')} />
                 ) : null}
+                {id === 'questions' && questionTrouble ? (
+                  <span data-questions-trouble="" className="rounded bg-amber-500/15 px-1 text-xs tabular-nums text-amber-800 dark:text-amber-200" title={t('Answers that changed', '答案有变化的题')}>
+                    {questionTrouble}
+                  </span>
+                ) : null}
                 {id === 'sources' && sourceCount ? (
                   <span className="rounded bg-muted px-1 text-xs tabular-nums text-muted-foreground">
                     {sourceCount}
@@ -627,6 +648,21 @@ export function OntologyWorkbenchPane({
             embedded
             onProjectLoaded={setProjectInfo}
             onSendCapsule={sendCapsule}
+          />
+        ) : null}
+
+        {activeModule === 'questions' ? (
+          <QuestionsPane
+            projectId={projectId}
+            projectName={projectName}
+            request={request}
+            chinese={chinese}
+            visible={isActive}
+            publishedSeq={publishedSeq}
+            onSendCapsule={sendCapsule}
+            onShowClass={(focusClass) => setOntologyWorkbenchRoute(projectId, { module: 'ontology', innerTab: 'modeler', focusClass })}
+            onOpenQuery={() => setOntologyWorkbenchRoute(projectId, { module: 'ontology', innerTab: 'query' })}
+            onTroubleChanged={setQuestionTrouble}
           />
         ) : null}
 

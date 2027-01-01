@@ -172,8 +172,8 @@ const ADAPTER_OPTIONS: Record<SourceCategory, readonly { value: string; en: stri
   'structured-file': [{ value: 'duckdb-file', en: 'DuckDB CSV / Parquet / JSON', zh: 'DuckDB CSV / Parquet / JSON' }],
   'kg-source': [
     { value: 'rdf-file', en: 'Local RDF / Turtle / OWL', zh: '本地 RDF / Turtle / OWL' },
-    { value: 'sparql-http', en: 'Remote SPARQL Endpoint', zh: '远端 SPARQL 端点' },
-    { value: 'neo4j-http', en: 'Neo4j Query API', zh: 'Neo4j Query API' }
+    { value: 'sparql-http', en: 'SPARQL endpoint or another dynamic ontology', zh: 'SPARQL 端点，或另一个动态本体' },
+    { value: 'neo4j-http', en: 'Neo4j (preview only)', zh: 'Neo4j（只能预览）' }
   ],
   'unstructured-doc': [{ value: 'document-text', en: 'PDF / DOCX / Markdown / TXT', zh: 'PDF / DOCX / Markdown / TXT' }]
 }
@@ -320,6 +320,7 @@ export function DataSourcesPanel({
   const [formSecretKind, setFormSecretKind] = useState<SecretRefKind>('session')
   const [formSecretAlias, setFormSecretAlias] = useState('')
   const [formSessionSecret, setFormSessionSecret] = useState('')
+  const [formRemember, setFormRemember] = useState(true)
   const [formIdManual, setFormIdManual] = useState(false)
   const [formAdvancedOpen, setFormAdvancedOpen] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -649,7 +650,8 @@ export function DataSourcesPanel({
       }
 
       const effectiveId = formId.trim() || slugifySourceId(formLabel || formPath || formJdbcUrl, 'source')
-      const trimmedAlias = formSecretAlias.trim() || (formSessionSecret ? effectiveId : '')
+      const server = formAdapter === 'jdbc' && /^jdbc:(?:postgresql|mysql|mariadb|sqlserver|oracle)/i.test(formJdbcUrl.trim())
+      const trimmedAlias = formSecretAlias.trim() || (formSessionSecret || server ? effectiveId : '')
       const secretRef = trimmedAlias ? { kind: formSecretKind, alias: trimmedAlias } : null
       const entry = {
         id: effectiveId,
@@ -679,7 +681,8 @@ export function DataSourcesPanel({
       if (trimmedAlias && formSecretKind === 'session' && formSessionSecret) {
         const secretRes = (await request('source-secret' as never, {
           alias: trimmedAlias,
-          secret: formSessionSecret
+          secret: formSessionSecret,
+          remember: formRemember
         })) as unknown as { ok: boolean; message?: string }
         if (!secretRes.ok) {
           setFormError(secretRes.message ?? t('Source saved, but session secret failed.', '数据源已保存，但会话凭据写入失败。'))
@@ -697,6 +700,7 @@ export function DataSourcesPanel({
           '已写入 dyontop-sources.json（未存储任何明文凭据）。'
         )
       )
+      if (formAdapter === 'jdbc' || formAdapter === 'sparql-http') void runProfile({ ...entry, autoDiscovered: false } as unknown as DataSourceEntry, '')
     } finally {
       setSaving(false)
     }
@@ -715,6 +719,7 @@ export function DataSourcesPanel({
       setError(res.message ?? t('Could not remove data source.', '移除数据源失败。'))
       return
     }
+    if (source.secretRef?.kind === 'session') void request('source-secret' as never, { alias: source.secretRef.alias, secret: null })
     applyListing(res)
   }
 
@@ -730,7 +735,10 @@ export function DataSourcesPanel({
           '然后用 workspace_pipeline_propose 暂存一条加工流程：以这份数据为起点，加一步 project-filter 规则（写清 keyColumns 和 nonNullColumns），再加输出（targetClassIri、iriTemplate，以及 propertyMappings 里的 column、propertyIri、datatype）。我在 Studio 里点应用时会自动导入数据并生成映射，所以不用写导入脚本。'
         )
       : source.category === 'vkg-jdbc'
-        ? t('Then stage the mapping with workspace_ontology_propose.', '然后用 workspace_ontology_propose 暂存映射草稿。')
+        ? t(
+            'Then stage the mapping with workspace_ontology_propose. Read its tables where they are with the sqlPrefix of this source (FROM <sqlPrefix>table); do not export or copy them. If objects of this kind already come from another source, build the same IRI so that they become one.',
+            '然后用 workspace_ontology_propose 暂存映射草稿。用这份数据的 sqlPrefix 直接读原表（FROM <sqlPrefix>表名），不要导出或复制数据。如果别的数据源里已有同类对象，要生成相同的 IRI，让它们合成一个。'
+          )
         : t(
             'Then stage a pipeline with workspace_pipeline_propose that extracts the facts we need, keeps their source, and lets me review them.',
             '然后用 workspace_pipeline_propose 暂存一条加工流程：抽取需要的事实、保留出处，并留给我核对。'
@@ -1256,7 +1264,7 @@ export function DataSourcesPanel({
                   <div className="rounded-xl border border-border bg-card p-4">
                     <h4 className="mb-2 text-sm font-semibold">{t('Knowledge Graph Summary', '有哪些类型和关系')}</h4>
                     <p className="mb-3 text-xs text-muted-foreground">
-                      {t(`${formatStatValue(selectedCatalog?.metrics?.tripleCount)} statements`, `共 ${formatStatValue(selectedCatalog?.metrics?.tripleCount)} 条事实`)}
+                      {selected.adapter === 'sparql-http' ? t('Counted over the whole endpoint. Everything is queried there when needed.', '这是整个端点里有的。数据留在对方那里，查询时再去问。') : t(`${formatStatValue(selectedCatalog?.metrics?.tripleCount)} statements`, `共 ${formatStatValue(selectedCatalog?.metrics?.tripleCount)} 条事实`)}
                     </p>
                     <div className="grid gap-2 sm:grid-cols-2">
                       {(selectedCatalog?.items ?? []).filter((item) => item.entryType !== 'namespace').map((item, idx) => (
@@ -1265,7 +1273,7 @@ export function DataSourcesPanel({
                             <span className="text-muted-foreground">{item.entryType === 'class' ? t('Type', '类型') : t('Relation', '关系')} </span>
                             {shortName(String(item.iri ?? item.name ?? ''))}
                           </span>
-                          <span className="shrink-0 tabular-nums text-muted-foreground">{item.count !== undefined ? t(`${formatStatValue(item.count)}×`, `${formatStatValue(item.count)} 次`) : ''}</span>
+                          <span className="shrink-0 tabular-nums text-muted-foreground">{item.count ? t(`${formatStatValue(item.count)}×`, `${formatStatValue(item.count)} 次`) : ''}</span>
                         </div>
                       ))}
                     </div>
@@ -1370,8 +1378,8 @@ export function DataSourcesPanel({
             <DialogTitle>{editingOriginalId ? t('Edit Data Source', '编辑数据源') : t('Register Data Source', '登记数据源')}</DialogTitle>
             <DialogDescription>
               {t(
-                'dyontop-sources.json stores declarative metadata and symbolic secretRef aliases only. Session secrets remain in memory and are never written to Git.',
-                'dyontop-sources.json 仅保存声明式元数据与符号化 secretRef 别名。会话凭据仅保留在内存中，不会写入项目文件或 Git。'
+                'Databases are read where they are and nothing is copied. Passwords never go into the project.',
+                '数据库会直接连过去读，不复制数据。密码不会写进项目文件。'
               )}
             </DialogDescription>
           </DialogHeader>
@@ -1401,8 +1409,8 @@ export function DataSourcesPanel({
                 className="w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
               />
             </label>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block space-y-1 text-xs">
+            <div className="grid gap-3 sm:grid-cols-[2fr_3fr]">
+              <label className="block min-w-0 space-y-1 text-xs">
                 {t('Category', '数据源分类')}
                 <Select
                   value={formCategory}
@@ -1412,7 +1420,7 @@ export function DataSourcesPanel({
                     setFormAdapter(ADAPTER_OPTIONS[nextCat][0].value)
                   }}
                 >
-                  <SelectTrigger aria-label={t('Category', '数据源分类')}><SelectValue /></SelectTrigger>
+                  <SelectTrigger className="w-full" aria-label={t('Category', '数据源分类')}><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {CATEGORIES.filter((c) => c.id !== 'all').map((c) => (
                       <SelectItem key={c.id} value={c.id}>{t(c.en, c.zh)}</SelectItem>
@@ -1420,17 +1428,20 @@ export function DataSourcesPanel({
                   </SelectContent>
                 </Select>
               </label>
-              <label className="block space-y-1 text-xs">
-                {t('Adapter', '适配器')}
-                <Select value={formAdapter} onValueChange={setFormAdapter}>
-                  <SelectTrigger aria-label={t('Adapter', '适配器')}><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {ADAPTER_OPTIONS[formCategory].map((opt) => (
-                      <SelectItem key={opt.value} value={opt.value}>{t(opt.en, opt.zh)}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </label>
+              {/* The select reports an empty value while its options are replaced. */}
+              {ADAPTER_OPTIONS[formCategory].length > 1 ? (
+                <label className="block min-w-0 space-y-1 text-xs">
+                  {t('Format', '格式')}
+                  <Select value={formAdapter} onValueChange={(value) => { if (value) setFormAdapter(value) }}>
+                    <SelectTrigger className="w-full min-w-0 [&>span]:truncate" aria-label={t('Format', '格式')}><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {ADAPTER_OPTIONS[formCategory].map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>{t(opt.en, opt.zh)}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </label>
+              ) : null}
             </div>
             {(formAdapter === 'duckdb-file' || formAdapter === 'rdf-file' || formAdapter === 'document-text') && (
               <div className="space-y-1 text-xs">
@@ -1463,7 +1474,10 @@ export function DataSourcesPanel({
                 projectId={projectId}
                 request={request}
                 chinese={chinese}
-                secretAlias={formSecretAlias.trim() || formId.trim() || 'project-jdbc'}
+                heldPassword={formSessionSecret}
+                onPasswordChange={setFormSessionSecret}
+                remember={formRemember}
+                onRememberChange={setFormRemember}
                 sourceIdForProbe={editingOriginalId || undefined}
                 value={{
                   jdbcUrl: formJdbcUrl,
@@ -1492,13 +1506,17 @@ export function DataSourcesPanel({
             )}
             {formAdapter !== 'jdbc' && (formAdapter === 'sparql-http' || formAdapter === 'neo4j-http') && (
               <label className="block space-y-1 text-xs">
-                {t('Session password / token (memory only)', '会话密码 / 令牌（仅内存保存）')}
+                {t('Password or token, if it needs one', '密码或令牌（需要时填）')}
                 <Input
                   type="password"
                   autoComplete="off"
                   value={formSessionSecret}
                   onChange={(e) => setFormSessionSecret(e.target.value)}
                 />
+                <span className="flex items-center gap-1.5 pt-1 text-muted-foreground">
+                  <input type="checkbox" checked={formRemember} onChange={(e) => setFormRemember(e.target.checked)} />
+                  {t('Remember on this computer', '记在这台电脑上')}
+                </span>
               </label>
             )}
             <Collapsible open={formAdvancedOpen} onOpenChange={setFormAdvancedOpen} className="border-t border-border pt-2">

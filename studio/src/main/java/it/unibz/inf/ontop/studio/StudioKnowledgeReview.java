@@ -463,13 +463,15 @@ final class StudioKnowledgeReview {
             String id = entry.getKey();
             String label = item.path("label").asText().strip();
             String type = item.path("classIri").asText();
-            var matches = existing.getOrDefault(id, Set.of());
+            var own = VALUES.createIRI(StudioSourceFacts.NS + "object/"
+                    + Hashing.sha256().hashString(type + "\n" + normalize(label), StandardCharsets.UTF_8));
+            var matches = new HashSet<>(existing.getOrDefault(id, Set.of()));
+            // The object of an earlier review gives way to one that the data has under the same name by now.
+            if (matches.size() > 1) matches.remove(own);
             if (matches.size() > 1) { // An ambiguous name requires a more specific source identifier.
                 problems.add("objects \"" + label + "\": the project has several objects with this name, so it was left out with its links and values.");
                 continue;
             }
-            var own = VALUES.createIRI(StudioSourceFacts.NS + "object/"
-                    + Hashing.sha256().hashString(type + "\n" + normalize(label), StandardCharsets.UTF_8));
             var resource = matches.stream().findFirst().orElse(own);
             ids.put(id, resource);
             var facts = new LinkedHashModel();

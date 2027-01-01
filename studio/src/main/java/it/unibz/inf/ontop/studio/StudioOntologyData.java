@@ -26,6 +26,7 @@ final class StudioOntologyData {
     private static final String SUBCLASS = "http://www.w3.org/2000/01/rdf-schema#subClassOf";
     private static final String DESCRIPTION = "http://www.w3.org/2000/01/rdf-schema#comment";
     private static final int MAX_NODES = 36;
+    private static final int FOUND = 14;
     private static final int MAX_EDGES = 72;
     private final StudioObjectReader reader;
     private final StudioBusinessClient client;
@@ -64,20 +65,64 @@ final class StudioOntologyData {
         var workspace = project.workspace();
         var scene = new Scene(ontology(workspace));
         if (!type.isBlank() || !search.isBlank()) {
-            seeds(scene, workspace, project.titleProperty(), type, search, 14, trace);
+            if (type.isBlank()) { // People also type the name of a class.
+                String named = scene.relations.keySet().stream().filter(iri -> search.equalsIgnoreCase(label(scene.model, iri))
+                        || iri.toLowerCase(Locale.ROOT).endsWith("#" + search.toLowerCase(Locale.ROOT))).findFirst().orElse("");
+                if (!named.isBlank()) return graph(project, types, named, "", trace).put("class", named).put("classLabel", label(scene.model, named));
+            }
+            seeds(scene, workspace, project.titleProperty(), type, search, FOUND, trace);
+            if (!type.isBlank() && scene.nodes.isEmpty()) return elsewhere(scene, workspace, type, search, trace);
         } else {
             var preferred = new LinkedHashSet<String>();
             preferred.add(project.classIri());
-            types.forEach(node -> preferred.add(node.path("iri").asText()));
+            if (!scene.relations.containsKey(project.classIri()) && !scene.relations.isEmpty()) preferred.clear();
+            // The classes with the most relations give a connected picture. Classes the ontology does not have come last.
+            java.util.stream.StreamSupport.stream(types.spliterator(), false).map(node -> node.path("iri").asText())
+                    .sorted(java.util.Comparator.comparingInt((String iri) -> -scene.relations.getOrDefault(iri, -1)))
+                    .forEach(preferred::add);
             for (String candidate : preferred.stream().limit(6).collect(Collectors.toList())) {
-                seeds(scene, workspace, project.titleProperty(), candidate, "", 5, trace);
+                seeds(scene, workspace, project.titleProperty(), candidate, "", preferred.size() > 4 ? 2 : 5, trace);
             }
         }
+        int found = scene.nodes.size();
         if (!scene.nodes.isEmpty()) {
             links(scene, workspace, values(scene.nodes.keySet()), false, trace);
             decorate(scene, project, trace);
         }
-        return scene.json();
+        var result = scene.json();
+        if (type.isBlank()) return result;
+        result.put("found", found);
+        if (!search.isBlank() || found < FOUND) return result.put("total", search.isBlank() ? found : -1);
+        return result.put("total", reader.query(workspace, "SELECT (COUNT(DISTINCT ?node) AS ?total) WHERE { ?node a " + term(type)
+                + " . FILTER(isIRI(?node)) }", trace).path(0).path(0).path("value").asInt(-1));
+    }
+
+    /** Objects that only a connected ontology has, with their relations to the objects of this project. */
+    private ObjectNode elsewhere(Scene scene, ObjectNode workspace, String type, String search, StudioRun trace) throws Exception {
+        String named = search.isBlank() ? "" : " FILTER(CONTAINS(LCASE(STR(?label)), " + NTriplesUtil.toNTriplesString(
+                SimpleValueFactory.getInstance().createLiteral(search.toLowerCase(Locale.ROOT))) + "))";
+        var found = reader.queryEverywhere(workspace, "SELECT DISTINCT ?node ?label WHERE { ?node a " + term(type) + " . OPTIONAL { ?node "
+                + term(LABEL) + " ?label }" + named + " } ORDER BY ?label ?node LIMIT " + FOUND, trace);
+        for (var row : found.path("rows")) {
+            var node = scene.node(value(row, 0), type);
+            if (!value(row, 1).isBlank()) node.put("label", value(row, 1));
+        }
+        int count = scene.nodes.size();
+        if (count > 0) {
+            String nodes = values(scene.nodes.keySet());
+            for (String[] relation : scene.relationsWith(type)) {
+                boolean incoming = relation[2].equals(type);
+                for (var row : reader.queryEverywhere(workspace, "SELECT DISTINCT ?a ?b ?label WHERE { VALUES " + (incoming ? "?b" : "?a") + " { " + nodes
+                        + " } ?a " + term(relation[1]) + " ?b . OPTIONAL { " + (incoming ? "?a " : "?b ") + term(LABEL) + " ?label } } LIMIT " + MAX_NODES, trace).path("rows")) {
+                    var other = scene.node(value(row, incoming ? 0 : 1), incoming ? relation[0] : relation[2]);
+                    if (!value(row, 2).isBlank()) other.put("label", value(row, 2));
+                    scene.existingEdge(value(row, 0), relation[1], value(row, 1));
+                }
+            }
+        }
+        var result = scene.json().put("found", count).put("total", count < FOUND && search.isBlank() ? count : -1);
+        if (found.hasNonNull("warning")) result.put("warning", found.path("warning").asText());
+        return result;
     }
 
     ObjectNode neighborhood(StudioProject project, JsonNode node, StudioRun trace) throws Exception {
@@ -187,13 +232,58 @@ final class StudioOntologyData {
         private final Optional<OWLOntology> model;
         private final Map<String, ObjectNode> nodes = new LinkedHashMap<>();
         private final Map<List<String>, ObjectNode> edges = new LinkedHashMap<>();
+        /** For each class of the ontology, in how many relations it takes part. */
+        private final Map<String, Integer> relations = new LinkedHashMap<>();
+        private final Map<String, Set<String>> broader = new LinkedHashMap<>();
         private boolean limited;
 
-        Scene(Optional<OWLOntology> model) { this.model = model; }
+        Scene(Optional<OWLOntology> model) {
+            this.model = model;
+            model.ifPresent(owl -> {
+                owl.classesInSignature(Imports.INCLUDED).filter(type -> !type.isBuiltIn()).forEach(type -> relations.put(type.getIRI().toString(), 0));
+                java.util.stream.Stream.concat(owl.axioms(AxiomType.OBJECT_PROPERTY_DOMAIN, Imports.INCLUDED).map(axiom -> axiom.getDomain()),
+                                owl.axioms(AxiomType.OBJECT_PROPERTY_RANGE, Imports.INCLUDED).map(axiom -> axiom.getRange()))
+                        .filter(type -> type.isNamed()).forEach(type -> relations.merge(type.asOWLClass().getIRI().toString(), 1, Integer::sum));
+                owl.axioms(AxiomType.SUBCLASS_OF, Imports.INCLUDED).filter(axiom -> axiom.getSubClass().isNamed() && axiom.getSuperClass().isNamed())
+                        .forEach(axiom -> broader.computeIfAbsent(axiom.getSubClass().asOWLClass().getIRI().toString(), key -> new LinkedHashSet<>())
+                                .add(axiom.getSuperClass().asOWLClass().getIRI().toString()));
+            });
+        }
+
+        /** The relations the ontology declares from or to a class: domain, property and range. */
+        private java.util.List<String[]> relationsWith(String type) {
+            var found = new java.util.ArrayList<String[]>();
+            model.ifPresent(owl -> owl.axioms(AxiomType.OBJECT_PROPERTY_RANGE, Imports.INCLUDED).filter(axiom -> axiom.getRange().isNamed()).forEach(range ->
+                    owl.axioms(AxiomType.OBJECT_PROPERTY_DOMAIN, Imports.INCLUDED)
+                            .filter(domain -> domain.getProperty().equals(range.getProperty()) && domain.getDomain().isNamed()).forEach(domain -> {
+                                String from = domain.getDomain().asOWLClass().getIRI().toString();
+                                String to = range.getRange().asOWLClass().getIRI().toString();
+                                if (from.equals(type) != to.equals(type)) {
+                                    found.add(new String[]{from, range.getProperty().asOWLObjectProperty().getIRI().toString(), to});
+                                }
+                            })));
+            return found;
+        }
+
+        private boolean narrower(String type, String than) {
+            var known = new LinkedHashSet<>(Set.of(type));
+            var open = new java.util.ArrayDeque<>(known);
+            while (!open.isEmpty()) {
+                for (String next : broader.getOrDefault(open.pop(), Set.of())) {
+                    if (next.equals(than)) return true;
+                    if (known.add(next)) open.push(next);
+                }
+            }
+            return false;
+        }
 
         ObjectNode node(String iri, String type) {
             var existing = nodes.get(iri);
-            if (existing != null) return existing;
+            if (existing != null) {
+                // A student is shown as a student, although it is a person too.
+                if (!type.isBlank() && narrower(type, existing.path("type").asText())) existing.put("type", type).put("typeLabel", label(model, type));
+                return existing;
+            }
             var node = JSON.createObjectNode().put("iri", iri).put("type", type).put("label", label(model, iri));
             if (!type.isBlank()) node.put("typeLabel", label(model, type));
             if (nodes.size() < MAX_NODES) nodes.put(iri, node); else limited = true;

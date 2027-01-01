@@ -274,11 +274,14 @@ function roundedPath(points: readonly Point[]): string {
   return `${path} L ${end.x},${end.y}`
 }
 
-const overlaps = (a: Rect, b: Rect): boolean =>
-  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+function covered(a: Rect, b: Rect): number {
+  const width = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)
+  const height = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)
+  return width > 0 && height > 0 ? width * height : 0
+}
 
-/** A place on the line where the text covers no card and no other text, preferring long horizontal parts. */
-function placeLabel(points: readonly Point[], width: number, occupied: readonly Rect[]): Point {
+/** A place on the line where the text covers as little as possible of cards and other texts, preferring long horizontal parts. */
+function placeLabel(points: readonly Point[], width: number, height: number, occupied: readonly Rect[]): Point {
   const parts = points.slice(1).map((end, index) => {
     const start = points[index]
     const flat = start.y === end.y
@@ -286,15 +289,40 @@ function placeLabel(points: readonly Point[], width: number, occupied: readonly 
     return { start, end, score: length * (flat ? (length > width ? 3 : 1.5) : 1) }
   })
   parts.sort((a, b) => b.score - a.score)
+  let best: Point | null = null
+  let least = Infinity
   for (const { start, end } of parts) {
-    for (const share of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+    for (const share of [0.5, 0.35, 0.65, 0.2, 0.8, 0.05, 0.95]) {
       const at = { x: start.x + (end.x - start.x) * share, y: start.y + (end.y - start.y) * share }
-      const box = { x: at.x - width / 2 - 2, y: at.y - LABEL_HEIGHT / 2 - 1, width: width + 4, height: LABEL_HEIGHT + 2 }
-      if (!occupied.some((other) => overlaps(box, other))) return at
+      const box = { x: at.x - width / 2 - 2, y: at.y - height / 2 - 1, width: width + 4, height: height + 2 }
+      const cost = occupied.reduce((sum, other) => sum + covered(box, other), 0)
+      if (cost === 0) return at
+      if (cost < least) {
+        least = cost
+        best = at
+      }
     }
   }
-  const { start, end } = parts[0]
-  return { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 }
+  return best ?? points[0]
+}
+
+/** Places for a few texts of another size than usual, such as in the overview where they are larger than the cards around them allow. */
+export function placeLabels(
+  cards: ReadonlyMap<string, Rect>,
+  routes: ReadonlyMap<string, EdgeRoute>,
+  texts: readonly { id: string; width: number }[],
+  height: number
+): Map<string, Point> {
+  const occupied: Rect[] = [...cards.values()]
+  const places = new Map<string, Point>()
+  for (const { id, width } of texts) {
+    const route = routes.get(id)
+    if (!route) continue
+    const at = placeLabel(route.points, width, height, occupied)
+    occupied.push({ x: at.x - width / 2, y: at.y - height / 2, width, height })
+    places.set(id, at)
+  }
+  return places
 }
 
 /** A relation from a class to itself leaves on the right and comes back at the top. */
@@ -349,7 +377,7 @@ export function routeEdges(
   const routes = new Map<string, EdgeRoute>()
   for (const edge of known) {
     const points = lines.get(edge.id)!
-    const label = placeLabel(points, edge.labelWidth, occupied)
+    const label = placeLabel(points, edge.labelWidth, LABEL_HEIGHT, occupied)
     occupied.push({ x: label.x - edge.labelWidth / 2, y: label.y - LABEL_HEIGHT / 2, width: edge.labelWidth, height: LABEL_HEIGHT })
     routes.set(edge.id, { path: roundedPath(points), points, label })
   }

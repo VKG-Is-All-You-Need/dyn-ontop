@@ -79,8 +79,10 @@ final class StudioObjectReader {
     ObjectNode detail(ObjectNode workspace, String classIri, String titleProperty, String iri, StudioRun trace) throws Exception {
         String subject = term(iri);
         String type = term(classIri);
-        var results = query(workspace, "SELECT DISTINCT ?property ?value WHERE { " + subject + " a "
-                + type + " ; ?property ?value . } ORDER BY ?property ?value LIMIT " + RESULT_LIMIT, trace);
+        String details = "SELECT DISTINCT ?property ?value WHERE { " + subject + " a "
+                + type + " ; ?property ?value . } ORDER BY ?property ?value LIMIT " + RESULT_LIMIT;
+        var results = query(workspace, details, trace);
+        if (results.isEmpty()) results = queryEverywhere(workspace, details, trace).path("rows");
         if (results.isEmpty()) throw new IllegalArgumentException("The object is no longer available for this class");
         var ontology = ontology(workspace);
         var output = JSON.createObjectNode().put("ok", true).put("iri", iri);
@@ -121,6 +123,13 @@ final class StudioObjectReader {
         var input = StudioProject.readWorkspace(workspace).put("mode", "query");
         ((ObjectNode) input.path("documents")).put("query", sparql);
         return runtime.run(StudioRuntime.Operation.QUERY, input, trace, query).path("rows");
+    }
+
+    /** Also asks the connected endpoints. The result may carry a warning about one that did not answer. */
+    JsonNode queryEverywhere(ObjectNode workspace, String sparql, StudioRun trace) throws Exception {
+        var input = StudioProject.readWorkspace(workspace).put("mode", "query").put("federate", true);
+        ((ObjectNode) input.path("documents")).put("query", sparql);
+        return runtime.run(StudioRuntime.Operation.QUERY, input, trace, query);
     }
 
     static Optional<OWLOntology> ontology(ObjectNode input) throws Exception {

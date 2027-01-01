@@ -171,6 +171,10 @@ public final class StudioToolValidationException extends IllegalArgumentExceptio
             return "";
         }
         String cleaned = TEMP_PATH_PATTERN.matcher(raw).replaceAll("<preview-db>");
+        cleaned = cleaned.replaceAll("(?i)\\bpassword\\s*=\\s*(\"[^\"]*\"|'(?:[^']|'')*'|[^\\s\"';]+)", "password=[hidden]")
+                .replaceAll("(?i)\\bPASSWORD\\s+'(?:[^']|'')*'", "PASSWORD [hidden]");
+        cleaned = cleaned.replaceFirst("(?s)^.*Failed to connect to MySQL database with parameters .*?host=\"([^\"]*)\" port=\"(\\d+)\" database=\"([^\"]*)\"\\s*\"\\s*:\\s*", "Cannot connect to MySQL $1:$2/$3: ")
+                .replaceFirst("(?s)^.*Unable to connect to Postgres at \"[^\"]*\": ", "Cannot connect to PostgreSQL: ");
         cleaned = URL_CREDENTIAL_PATTERN.matcher(cleaned).replaceAll("://[redacted]@");
         cleaned = cleaned.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').replaceAll("\\s+", " ").strip();
         return cleaned.length() > 500 ? cleaned.substring(0, 497) + "..." : cleaned;

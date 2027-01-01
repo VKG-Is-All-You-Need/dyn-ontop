@@ -28,6 +28,9 @@ final class StudioAgentMcp {
             TABLES, TABLE, ACTION_TYPES, CATALOG, SUGGEST, PREFLIGHT, HISTORY, RECEIPT, AUTOMATION_RUNS,
             SOURCES_LIST, SOURCE_CATALOG, SOURCE_SAMPLE, PIPELINE_LIST, PIPELINE_INSPECT, ONTOLOGY_INSPECT,
             FUNCTION_ACTION_INSPECT);
+    private static final String QUERY_ANSWER = "When this answers the user's question, show below the answer: the final SPARQL in a code block, then one short line each for "
+            + "the data sources, functions and Actions in uses, leaving out empty ones. A query only reads, so say that the Actions are available for these objects, not that they were run. "
+            + "When uses.missing is not empty, say which classes or properties have no data yet.";
     private final StudioWorkspaceTools workspace;
     private final boolean bot;
     private final Path project;
@@ -140,6 +143,7 @@ final class StudioAgentMcp {
                 }
             }
             data = workspace.run(selected, coerced);
+            if (selected == QUERY && data.has("uses")) data.put("nextStep", QUERY_ANSWER);
         } catch (StudioToolValidationException validation) {
             data = validation.payload();
         } catch (Exception failure) {
@@ -256,6 +260,14 @@ final class StudioAgentMcp {
                     + "Studio shows this text as the introduction of the data. Look at the real content first and never guess. "
                     + "Register only data: never README files, or the ontology, mapping, Action, function, shape and other files named in dyontop.json.\n");
         }
+        if (!bot) {
+            sb.append("     Several databases can be read together where they are, so never copy or export a table. A registered database with sqlPrefix in workspace_sources_list is used in a mapping as FROM <sqlPrefix>table, in DuckDB SQL, and one mapping may join tables of different databases. "
+                    + "Objects from different databases become one object only when their mappings build the same IRI.\n");
+        }
+        if (!bot) {
+            sb.append("     A registered SPARQL endpoint (adapter sparql-http), which may be another dynamic ontology, is asked together with the project: use its classes and properties in workspace_query as they are, without SERVICE. workspace_source_catalog shows what it contains. "
+                    + "When it names our classes or properties differently, stage :Ours owl:equivalentClass or owl:equivalentProperty other:Theirs in the ontology. When it builds the IRIs of the same objects differently, add \"sameAs\":[{\"here\":\"http://ours/student/\",\"there\":\"http://theirs/person/\"}] to its config in dyontop-sources.json.\n");
+        }
         sb.append("   - Pipelines: workspace_pipeline_list -> workspace_pipeline_inspect (returns full spec + 4-buffer rows)");
         sb.append(bot ? ".\n" : " -> workspace_pipeline_propose.\n");
         if (!bot) {
@@ -266,6 +278,14 @@ final class StudioAgentMcp {
         sb.append(bot ? ".\n" : " -> workspace_ontology_propose (ops[]).\n");
         sb.append("   - Offline functions, Action contracts & DuckDB tests: workspace_function_action_inspect (view: summary|functions|actions|test_suites|draft_diff)");
         sb.append(bot ? ".\n" : " -> workspace_function_action_propose.\n");
+        if (!bot) {
+            sb.append("   - Questions about the data: answer with workspace_query, never from memory. " + QUERY_ANSWER + " "
+                    + "Skip this for lookups you only make along the way.\n");
+            sb.append("   - Test questions: after changing the ontology, mappings or data, run workspace_questions and report the answers that changed. "
+                    + "When the user confirms an answer or asks for test questions, keep them with workspace_question_save.\n");
+            sb.append("   - Reasoning beyond OWL 2 QL (transitive relations, property chains, defined classes, rules): Ontop does not infer these. "
+                    + "Write all triples with workspace_materialize and run a reasoner on that file.\n");
+        }
         sb.append("2. Ontology, function and Action proposals are staged under .dyontop/ and take effect when the user publishes them. A pipeline proposal is used and applied right away: its rows go into the project's own database file and its mapping is staged. No tool publishes or changes business databases. Follow nextStep in each result.\n");
         sb.append("   After staging, tell the user in one sentence to click Publish (一键发布) above the chat box. That one click publishes the ontology, functions and Actions together.\n");
         if (!bot) {

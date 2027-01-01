@@ -46,6 +46,12 @@ public final class JdbcRelationalConnector implements DataSourceConnector {
     public SourceHealth probe(Path projectRoot, SourceDescriptor descriptor, SourceCredentials credentials) throws Exception {
         ObjectMapper mapper = StudioSourceSupport.json();
         long start = System.currentTimeMillis();
+        AttachedDatabases.Attached attached = AttachedDatabases.find(projectRoot, descriptor.id());
+        if (attached != null) {
+            int count = AttachedDatabases.tables(projectRoot, dataDir, attached).size();
+            return new SourceHealth(true, "ready", System.currentTimeMillis() - start,
+                    "Connected (" + count + " tables visible).", true, mapper.createObjectNode().put("tableCount", count));
+        }
         Properties jdbc = buildProperties(projectRoot, descriptor, credentials);
         ObjectNode listed = StudioSourceSupport.listJdbcTables(dataDir, jdbc);
         int tableCount = listed.path("tables").size();
@@ -59,6 +65,8 @@ public final class JdbcRelationalConnector implements DataSourceConnector {
     @Override
     public SourceCatalog catalog(Path projectRoot, SourceDescriptor descriptor, SourceCredentials credentials) throws Exception {
         ObjectMapper mapper = StudioSourceSupport.json();
+        AttachedDatabases.Attached attached = AttachedDatabases.find(projectRoot, descriptor.id());
+        if (attached != null) return attachedCatalog(projectRoot, descriptor, attached, mapper);
         Properties jdbc = buildProperties(projectRoot, descriptor, credentials);
         ObjectNode listed = StudioSourceSupport.listJdbcTables(dataDir, jdbc);
         ArrayNode items = mapper.createArrayNode();
@@ -85,6 +93,12 @@ public final class JdbcRelationalConnector implements DataSourceConnector {
     public SourceSample sample(Path projectRoot, SourceDescriptor descriptor, SourceCredentials credentials,
                                String itemName, int limit) throws Exception {
         ObjectMapper mapper = StudioSourceSupport.json();
+        AttachedDatabases.Attached attached = AttachedDatabases.find(projectRoot, descriptor.id());
+        if (attached != null) {
+            List<String> columns = new ArrayList<>();
+            ArrayNode rows = AttachedDatabases.rows(projectRoot, dataDir, attached, itemName, limit, columns);
+            return new SourceSample(true, descriptor.id(), kind(), columns, rows, rows.size(), rows.size() >= limit, mapper.createArrayNode());
+        }
         Properties jdbc = buildProperties(projectRoot, descriptor, credentials);
         ObjectNode listed = StudioSourceSupport.listJdbcTables(dataDir, jdbc);
         JsonNode target = null;
@@ -131,6 +145,23 @@ public final class JdbcRelationalConnector implements DataSourceConnector {
             return new SourceSample(true, descriptor.id(), kind(), columns, rows, rows.size(), rows.size() >= limit,
                     mapper.createArrayNode());
         }
+    }
+
+    private SourceCatalog attachedCatalog(Path root, SourceDescriptor descriptor, AttachedDatabases.Attached attached, ObjectMapper mapper) throws Exception {
+        List<AttachedDatabases.Table> tables = AttachedDatabases.tables(root, dataDir, attached);
+        ArrayNode items = mapper.createArrayNode();
+        for (AttachedDatabases.Table table : tables) {
+            if (items.size() == MAX_CATALOG_TABLES) break;
+            ObjectNode entry = items.addObject().put("name", table.name).put("sqlName", table.id);
+            ArrayNode columns = entry.putArray("columns");
+            for (String[] column : table.columns) {
+                columns.addObject().put("name", column[0]).put("typeName", column[1]).put("nullable", column[2].isEmpty());
+            }
+            table.keys.forEach(entry.putArray("primaryKey")::add);
+            entry.putArray("foreignKeys");
+        }
+        return new SourceCatalog(true, descriptor.id(), kind(), adapterId(), true, tables.size() + " relational table(s) discovered.", items,
+                mapper.createObjectNode().put("tableCount", tables.size()).put("describedTables", items.size()));
     }
 
     private Properties buildProperties(Path projectRoot, SourceDescriptor descriptor, SourceCredentials credentials)

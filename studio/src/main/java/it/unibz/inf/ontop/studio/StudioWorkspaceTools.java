@@ -10,9 +10,12 @@ import org.eclipse.rdf4j.query.parser.QueryParserUtil;
 import java.io.IOException;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
@@ -48,7 +51,7 @@ final class StudioWorkspaceTools implements AutoCloseable {
         OBJECTS("List live objects for a class", true, "class", "page", "limit"),
         OBJECT("Read an object's properties", true, "class", "iri"),
         NEIGHBORS("Follow an object's incoming and outgoing links", true, "class", "iri"),
-        QUERY("Run a read-only SPARQL query", true, "query", "file"),
+        QUERY("Run a read-only SPARQL query. The result also names the data sources, functions and Actions related to it", true, "query", "file"),
         PORTAL_FILES("Prepare files for the Ontop query portal", false, "out-dir"),
         PLAN("Reformulate SPARQL into a SQL plan", true, "query", "file"),
         VALIDATE("Validate the ontology, mappings and available Action drafts", true),
@@ -79,7 +82,10 @@ final class StudioWorkspaceTools implements AutoCloseable {
         ONTOLOGY_INSPECT("Inspect conceptual TBox classes, N-ary relations, properties, SHACL shapes, mappings and staged draft diff", true, "view", "focus-iri"),
         ONTOLOGY_PROPOSE("Stage a proposed conceptual ontology, mapping and SHACL draft and return semantic validation results", true, "proposal", "save-as"),
         FUNCTION_ACTION_INSPECT("Inspect Ontology Functions, Action concurrency matrices, pushdown previews, draft diff and boundary test suites", true, "view", "focus-id"),
-        FUNCTION_ACTION_PROPOSE("Stage a proposed Ontology Function, Action contract or test-suite draft and run offline validation and DuckDB rollback suite", true, "proposal", "save-as");
+        FUNCTION_ACTION_PROPOSE("Stage a proposed Ontology Function, Action contract or test-suite draft and run offline validation and DuckDB rollback suite", true, "proposal", "save-as"),
+        QUESTIONS("Run the project's saved test questions and report which answers changed, with the SPARQL, data sources, functions and Actions of each", true, "question-id"),
+        QUESTION_SAVE("Save business questions with their SPARQL as test questions; each one is run and its answer is kept for later comparison", true, "proposal"),
+        MATERIALIZE("Write every triple of the ontology, with the ontology itself, to one RDF file for reasoners and other tools", true, "out");
 
         final String description;
         final boolean mcp;
@@ -103,7 +109,7 @@ final class StudioWorkspaceTools implements AutoCloseable {
                     || this == FUNCTION_ACTION_INSPECT || this == FUNCTION_ACTION_PROPOSE;
         }
         boolean availableInMcp(boolean importScope) { return mcp && (!needsImportScope() || importScope); }
-        boolean readOnlyInMcp() { return !writesDraft() && this != AGENT_PLAN && this != PIPELINE_EXTRACT; }
+        boolean readOnlyInMcp() { return !writesDraft() && this != AGENT_PLAN && this != PIPELINE_EXTRACT && this != QUESTION_SAVE && this != MATERIALIZE; }
 
         static Tool command(String name) {
             for (var tool : values()) if (tool.command().equals(name)) return tool;
@@ -118,7 +124,15 @@ final class StudioWorkspaceTools implements AutoCloseable {
     private static final Set<Tool> REMOTE = EnumSet.of(Tool.ACTION_TYPES, Tool.CATALOG, Tool.SUGGEST, Tool.PREFLIGHT,
             Tool.APPLY, Tool.HISTORY, Tool.RECEIPT, Tool.AGENT_PLAN, Tool.AGENT_CONFIRM, Tool.AUTOMATION_RUNS);
 
+    /** Reads the workspace again, for a session that stays open while its project is edited. */
+    interface Source {
+        ObjectNode read() throws Exception;
+    }
+
     private ObjectNode workspace;
+    private Source source;
+    private StudioQueryUses knownUses;
+    private String knownUsesVersion;
     private final StudioRuntime runtime;
     private final boolean ownsRuntime;
     private final Path importDirectory;
@@ -167,6 +181,12 @@ final class StudioWorkspaceTools implements AutoCloseable {
         actions = endpoint.isBlank() ? null : new StudioActions(endpoint, actionToken);
     }
 
+    StudioWorkspaceTools follow(Source project) {
+        source = project;
+        if (project != null && projectDirectory != null) query.withDatabasesOf(projectDirectory, applicationDataDirectory);
+        return this;
+    }
+
     boolean hasImportScope() { return importDirectory != null; }
     ObjectNode activeDraft() { return workspace == null ? null : workspace.deepCopy(); }
 
@@ -185,6 +205,7 @@ final class StudioWorkspaceTools implements AutoCloseable {
     }
 
     ObjectNode run(Tool tool, ObjectNode input) throws Exception {
+        if (source != null) workspace = source.read();
         if (actionService(tool)) return remote(tool, input);
         if (tool == Tool.IMPORT_PREVIEW) return importPlan(input).preview();
         if (tool == Tool.IMPORT) {
@@ -320,11 +341,23 @@ final class StudioWorkspaceTools implements AutoCloseable {
                 return graph.graph(readProject(primary), schema.path("nodes"), input.path("class").asText(), input.path("search").asText(), trace);
             case QUERY: case PLAN:
                 String sparql = query(input);
-                var draft = workspace.deepCopy().put("mode", tool.command());
+                var draft = workspace.deepCopy().put("mode", tool.command()).put("federate", source != null);
                 draft.withObjectProperty("documents").put("query", sparql);
-                return query.run(draft, trace, null);
+                var answer = query.run(draft, trace, null);
+                if (tool == Tool.QUERY && answer.path("ok").asBoolean()) describeUses(answer, sparql);
+                return answer;
+            case QUESTIONS:
+                return questions().run(optional(input, "question-id", ""));
+            case QUESTION_SAVE:
+                return questions().save(input.path("proposal"));
+            case MATERIALIZE: {
+                Path scope = source == null ? null : projectDirectory;
+                var written = query.materialize(workspace, trace, StudioTriples.target(scope, optional(input, "out", "")));
+                if (scope != null) written.put("path", scope.relativize(Path.of(written.path("file").asText())).toString().replace('\\', '/'));
+                return written.put("nextStep", "This is a snapshot; write it again after the data or the ontology changes. Keep the ontology and the data in one file for OWL tools.");
+            }
             case PORTAL_FILES:
-                return StudioPortalFiles.prepare(workspace, Path.of(required(input, "out-dir")));
+                return StudioPortalFiles.prepare(workspace, Path.of(required(input, "out-dir")), source == null ? null : projectDirectory, applicationDataDirectory);
             case VALIDATE:
                 return query.run(workspace.deepCopy().put("mode", "validate"), trace, null);
             case EDIT_MODEL:
@@ -335,6 +368,69 @@ final class StudioWorkspaceTools implements AutoCloseable {
                 return configure(input);
             default:
                 throw new IllegalArgumentException("Unsupported workspace operation.");
+        }
+    }
+
+    private Path projectRoot() throws IOException {
+        Path root = projectDirectory != null ? projectDirectory : importDirectory;
+        return root == null ? null : StudioSourceSupport.projectRoot(root);
+    }
+
+    private StudioQuestions questions() throws IOException {
+        Path root = projectRoot();
+        if (root == null) throw new IllegalArgumentException("Start with --project to use test questions.");
+        return new StudioQuestions(root, (mode, sparql) -> {
+            var request = workspace.deepCopy().put("mode", mode).put("rowLimit", StudioQuestions.MAX_ROWS).put("federate", source != null);
+            request.withObjectProperty("documents").put("query", sparql);
+            return query.run(request, trace, null);
+        }, () -> uses(root));
+    }
+
+    private StudioQueryUses uses(Path root) throws Exception {
+        // A project is covered by its files. The workspace text itself differs each time, it carries the time it was written.
+        String version = (source == null ? workspace.hashCode() : "") + " " + projectVersion(root);
+        if (knownUses == null || !version.equals(knownUsesVersion)) {
+            knownUses = readUses(root);
+            knownUsesVersion = version;
+        }
+        return knownUses;
+    }
+
+    /** Changes with every file that could change what a query uses. Only times and sizes are looked at. */
+    private static String projectVersion(Path root) throws IOException {
+        var seen = new StringBuilder();
+        Files.walkFileTree(root, Set.of(), 5, new SimpleFileVisitor<>() {
+            @Override public FileVisitResult preVisitDirectory(Path folder, BasicFileAttributes attributes) {
+                String name = folder.getFileName() == null ? "" : folder.getFileName().toString();
+                return folder.equals(root) || !name.startsWith(".") && !name.equals("node_modules") || name.equals(".dyontop")
+                        ? FileVisitResult.CONTINUE : FileVisitResult.SKIP_SUBTREE;
+            }
+
+            @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+                seen.append(file).append(' ').append(attributes.lastModifiedTime().toMillis()).append(' ').append(attributes.size()).append('\n');
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override public FileVisitResult visitFileFailed(Path file, IOException failure) { return FileVisitResult.CONTINUE; }
+        });
+        return seen.toString();
+    }
+
+    private StudioQueryUses readUses(Path root) throws Exception {
+        return new StudioQueryUses(root, applicationDataDirectory, sparql -> {
+            var request = workspace.deepCopy().put("mode", "plan");
+            request.withObjectProperty("documents").put("query", sparql);
+            return query.run(request, trace, null).path("plan").asText();
+        }, sparql -> source == null ? new StudioFederation.Plan() : query.endpointsOf(workspace, sparql));
+    }
+
+    /** The answer itself is what was asked for, so a project that is being edited never turns it into an error. */
+    private void describeUses(ObjectNode answer, String sparql) {
+        try {
+            Path root = projectRoot();
+            if (root != null) answer.set("uses", uses(root).of(sparql));
+        } catch (Exception ignored) {
+            // Nothing is claimed about the query then.
         }
     }
 
@@ -517,6 +613,8 @@ final class StudioWorkspaceTools implements AutoCloseable {
         byte[] archive = cleanArchive(draft);
         write(path, ".zip", archive);
         workspace = draft;
+        // The session now works on this draft instead of the project.
+        source = null;
         return JSON.createObjectNode().put("ok", true).put("workspace", path.toString());
     }
 

@@ -1,5 +1,8 @@
 package it.unibz.inf.ontop.studio;
 
+import it.unibz.inf.ontop.answering.connection.pool.JDBCConnectionPool;
+import it.unibz.inf.ontop.answering.connection.pool.impl.DummyJDBCConnectionPool;
+import it.unibz.inf.ontop.studio.source.AttachedDatabases;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
@@ -12,7 +15,7 @@ import java.nio.file.StandardOpenOption;
 final class StudioPortalFiles {
     private StudioPortalFiles() {}
 
-    static ObjectNode prepare(JsonNode draft, Path destination) throws IOException {
+    static ObjectNode prepare(JsonNode draft, Path destination, Path project, Path dataDir) throws Exception {
         Path folder = StudioAgentProject.root(destination);
         try (var contents = Files.list(folder)) {
             if (contents.findAny().isPresent()) {
@@ -25,6 +28,14 @@ final class StudioPortalFiles {
             throw new IllegalArgumentException("Configure the workspace database first.");
         }
         connection.remove("jdbc.initScript");
+        if (AttachedDatabases.connect(project, dataDir, connection, workspace.get("mapping") + "\n" + workspace.get("lenses")).isEmpty()) {
+            String url = connection.getProperty("jdbc.url");
+            // The service runs for a long time and must not keep others from writing to the file.
+            if (url.startsWith("jdbc:duckdb:/") && !url.contains(";") && !url.contains("?")) {
+                connection.setProperty("jdbc.url", url + ";duckdb.read_only=true");
+                connection.setProperty(JDBCConnectionPool.class.getCanonicalName(), DummyJDBCConnectionPool.class.getCanonicalName());
+            }
+        }
         connection.setProperty("ontop.queryLogging", "false");
         if (workspace.has("facts")) connection.putIfAbsent("ontop.queryOntologyAnnotation", "true");
         var result = StudioRuntime.JSON.createObjectNode().put("ok", true);

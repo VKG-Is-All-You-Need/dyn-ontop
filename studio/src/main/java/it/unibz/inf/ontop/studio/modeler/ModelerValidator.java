@@ -183,7 +183,7 @@ public final class ModelerValidator {
         if (!jdbc.getProperty("jdbc.url", "").isBlank() && !mappingText.isBlank() && countSeverity(issues, "ERROR") == 0) {
             onlineAttempted = true;
             try {
-                ObjectNode res = StudioSourceSupport.runOntopOperation(candidateDraft, "validate", "", dataDir);
+                ObjectNode res = StudioSourceSupport.runOntopOperation(projectRoot, candidateDraft, "validate", "", dataDir);
                 if (res.path("ok").asBoolean(false)) {
                     onlineValidated = true;
                 } else {

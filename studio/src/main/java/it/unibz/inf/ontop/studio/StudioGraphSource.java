@@ -174,7 +174,7 @@ final class StudioGraphSource {
         model.add(subject, predicate, literal);
     }
 
-    private static URI endpoint(String address, boolean credentials) {
+    static URI endpoint(String address, boolean credentials) {
         URI uri = URI.create(address.strip());
         String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
         if (uri.getHost() == null || !Set.of("http", "https").contains(scheme)
@@ -188,7 +188,7 @@ final class StudioGraphSource {
         return uri;
     }
 
-    private static String authorization(String username, String secret) {
+    static String authorization(String username, String secret) {
         if (secret.isEmpty() && username.isBlank()) return "";
         if (secret.isEmpty() || secret.codePoints().anyMatch(Character::isISOControl)
                 || username.indexOf(':') >= 0 || username.codePoints().anyMatch(Character::isISOControl)

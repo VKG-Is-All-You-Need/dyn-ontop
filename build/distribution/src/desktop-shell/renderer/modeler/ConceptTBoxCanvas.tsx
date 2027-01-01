@@ -31,7 +31,7 @@ import {
   type ConceptEdge,
   type ConceptNode
 } from './modeler-types'
-import { routeEdges, type EdgeRoute, type Rect } from './edge-router'
+import { placeLabels, routeEdges, type EdgeRoute, type Point, type Rect } from './edge-router'
 
 type ClassNodeData = {
   concept: ConceptNode
@@ -47,12 +47,20 @@ type ConceptFlowEdgeData = {
   color: string
   /** Belongs to the selected class or is selected itself. */
   strong: boolean
+  faded: boolean
+  /** Makes up for the zoom, which would leave lines and names too small to see. */
+  scale: number
+  /** Where the name goes in the overview. */
+  name?: Point
 }
 
 type ConceptFlowEdge = Edge<ConceptFlowEdgeData, 'conceptRelation'>
 
 /** Below this zoom the details are too small to read, so cards show only their name. */
 const OVERVIEW_ZOOM = 0.6
+
+/** Still about one pixel wide when the whole model is in view. */
+const OVERVIEW_BORDER = { borderWidth: 4 }
 
 function useOverview(): boolean {
   return useStore(state => state.transform[2] < OVERVIEW_ZOOM)
@@ -87,9 +95,9 @@ function cardBorderClass(status: ConceptNode['diffStatus'], selected: boolean, r
     return `border-amber-500/70 ${selected ? 'ring-2 ring-amber-500/40' : ''}`
   }
   if (reified) {
-    return `border-2 border-indigo-500/60 dark:border-indigo-400/60 ${selected ? 'ring-2 ring-indigo-500/45' : ''}`
+    return `border-2 border-indigo-500 dark:border-indigo-400 ${selected ? 'ring-4 ring-indigo-500/40' : ''}`
   }
-  return `border-border ${selected ? 'border-primary ring-2 ring-primary/35' : ''}`
+  return selected ? 'border-blue-600 ring-4 ring-blue-500/30 dark:border-blue-400' : 'border-slate-400 dark:border-slate-500'
 }
 
 function NodeHeaderBadges({ concept, chinese }: { concept: ConceptNode; chinese: boolean }): React.JSX.Element {
@@ -146,6 +154,7 @@ function EntityClassNode({ data, selected }: NodeProps<ConceptFlowNode>): React.
       data-tbox-kind="ENTITY_CLASS"
       data-diff-status={concept.diffStatus}
       className={`relative flex h-full w-full flex-col overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm ${cardBorderClass(concept.diffStatus, Boolean(selected), false)}`}
+      style={overview ? OVERVIEW_BORDER : undefined}
     >
       <Handle type="target" position={Position.Left} isConnectable={true} className="!h-2.5 !w-2.5 !border-background !bg-muted-foreground hover:!bg-primary" />
       {overview ? <OverviewName concept={concept} /> : (
@@ -202,6 +211,7 @@ function ReifiedRelationNode({ data, selected }: NodeProps<ConceptFlowNode>): Re
       data-tbox-kind="REIFIED_RELATION_CLASS"
       data-diff-status={concept.diffStatus}
       className={`relative flex h-full w-full flex-col overflow-hidden rounded-lg bg-card p-[2px] text-card-foreground shadow-sm border ${cardBorderClass(concept.diffStatus, Boolean(selected), true)}`}
+      style={overview ? OVERVIEW_BORDER : undefined}
     >
       <Handle type="target" position={Position.Left} isConnectable={true} className="!h-2.5 !w-2.5 !border-background !bg-indigo-500 hover:!scale-125" />
       <div className="flex h-full w-full flex-col overflow-hidden rounded-md border border-indigo-500/35">
@@ -268,15 +278,16 @@ function edgeColor(edge: ConceptEdge, strong: boolean, dark: boolean): string {
   if (edge.diffStatus === 'REMOVED') return '#ef4444'
   if (edge.diffStatus === 'ADDED') return '#10b981'
   if (edge.diffStatus === 'MODIFIED') return '#f59e0b'
-  if (edge.edgeKind === 'REIFIED_ROLE') return strong ? '#6366f1' : dark ? '#6f72b8' : '#a5a8f0'
-  if (strong) return dark ? '#e5e5e5' : '#404040'
-  return dark ? '#737373' : '#a3a3a3'
+  if (strong) return dark ? '#60a5fa' : '#2563eb'
+  if (edge.edgeKind === 'REIFIED_ROLE') return dark ? '#a5b4fc' : '#6366f1'
+  return dark ? '#a8b3c4' : '#56637a'
 }
 
 function ConceptRelationEdge({ id, data, selected, markerEnd }: EdgeProps<ConceptFlowEdge>): React.JSX.Element | null {
   const overview = useOverview()
   if (!data) return null
-  const { edge, route, title, color, strong } = data
+  const { edge, route, title, color, strong, faded, scale, name } = data
+  const at = name ?? route.label
   const isSubclass = edge.edgeKind === 'SUBCLASS_OF'
   const isRole = edge.edgeKind === 'REIFIED_ROLE'
   const status = edge.diffStatus
@@ -292,14 +303,13 @@ function ConceptRelationEdge({ id, data, selected, markerEnd }: EdgeProps<Concep
           markerEnd={markerEnd}
           style={{
             stroke: color,
-            strokeWidth: selected ? 2.4 : strong ? 1.8 : 1.4,
-            vectorEffect: 'non-scaling-stroke',
-            strokeDasharray: status === 'REMOVED' || isSubclass ? '6 4' : undefined,
-            opacity: status === 'REMOVED' ? 0.65 : 1
+            strokeWidth: (selected ? 2.8 : strong ? 2.2 : 1.5) * scale,
+            strokeDasharray: status === 'REMOVED' || isSubclass ? `${6 * scale} ${4 * scale}` : undefined,
+            opacity: faded ? 0.18 : status === 'REMOVED' ? 0.65 : 1
           }}
         />
       </g>
-      {title && !overview ? (
+      {title && !faded && (overview ? name : true) ? (
         <EdgeLabelRenderer>
           <div
             data-tbox-edge={edge.id}
@@ -307,28 +317,29 @@ function ConceptRelationEdge({ id, data, selected, markerEnd }: EdgeProps<Concep
             data-diff-status={status}
             style={{
               position: 'absolute',
-              transform: `translate(-50%, -50%) translate(${route.label.x}px,${route.label.y}px)`,
+              transform: `translate(-50%, -50%) translate(${at.x}px,${at.y}px)${name ? ` scale(${scale})` : ''}`,
+              zIndex: strong ? 1 : undefined,
               pointerEvents: 'all',
               maxWidth: MAX_LABEL_WIDTH
             }}
-            className={`nodrag nopan inline-flex items-center gap-1 rounded-full border bg-card px-2 py-px text-xs font-medium whitespace-nowrap ${
+            className={`nodrag nopan inline-flex items-center gap-1 border bg-card font-medium whitespace-nowrap ${name ? 'rounded px-1 text-[11px] leading-[15px]' : 'rounded-full px-2 py-px text-xs'} ${
               status === 'REMOVED'
                 ? 'border-destructive/60 text-destructive line-through'
                 : status === 'ADDED'
                   ? 'border-emerald-500/50 text-emerald-700 dark:text-emerald-300'
                   : selected
-                    ? 'border-primary text-foreground ring-1 ring-primary/40'
+                    ? 'border-blue-600 text-blue-700 dark:border-blue-400 dark:text-blue-300'
                     : isRole
-                      ? 'border-indigo-500/45 text-indigo-700 dark:text-indigo-300'
+                      ? 'border-indigo-400 text-indigo-700 dark:text-indigo-300'
                       : strong
-                        ? 'border-border text-foreground'
-                        : 'border-border text-muted-foreground'
+                        ? 'border-blue-400 text-blue-700 dark:border-blue-500 dark:text-blue-300'
+                        : 'border-slate-400/70 text-foreground dark:border-slate-500'
             }`}
           >
-            {!isSubclass ? (
+            {!isSubclass && !name ? (
               <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${edge.mapped ? 'bg-emerald-500' : 'bg-muted-foreground/45'}`} />
             ) : null}
-            <span className="truncate">{title}</span>
+            <span className="truncate">{name ? title.replace(/ \[[^\]]*\]$/, '') : title}</span>
           </div>
         </EdgeLabelRenderer>
       ) : null}
@@ -350,7 +361,7 @@ function CanvasHint({ chinese }: { chinese: boolean }): React.JSX.Element {
   return (
     <Panel position="bottom-right" className="pointer-events-none rounded border border-border/70 bg-card/85 px-2 py-0.5 text-xs text-muted-foreground backdrop-blur-xs">
       {overview
-        ? chinese ? '滚轮放大，可看属性和关系名' : 'Scroll to zoom in for attributes and relation names'
+        ? chinese ? '鼠标移到卡片或线上看关系名，滚轮放大看属性' : 'Point at a card or a line for relation names, scroll to zoom in for attributes'
         : chinese ? '从卡片边上的圆点拖到另一个类，可新建关系' : 'Drag from the dot on a card to another class to add a relation'}
     </Panel>
   )
@@ -486,21 +497,49 @@ export function ConceptTBoxCanvas({
     [moving, restingNodes]
   )
 
-  const routes = useMemo(() => {
-    const cards = new Map<string, Rect>(
-      flowNodes.map(node => [node.id, { ...node.position, width: node.width ?? 0, height: node.height ?? 0 }])
-    )
-    return routeEdges(
-      cards,
-      visibleEdges.map(edge => ({
-        id: edge.id,
-        source: edge.source,
-        target: edge.target,
-        labelWidth: labelWidth(edgeTitle(edge, chinese))
-      })),
-      moving !== null
-    )
-  }, [chinese, flowNodes, moving, visibleEdges])
+  // What the pointer is on. Its relations stand out while the others step back.
+  const [hovered, setHovered] = useState<string | null>(null)
+  // In steps, so that not every turn of the wheel draws all lines again.
+  const [zoom, setZoom] = useState(1)
+
+  const cards = useMemo(
+    () => new Map<string, Rect>(flowNodes.map(node => [node.id, { ...node.position, width: node.width ?? 0, height: node.height ?? 0 }])),
+    [flowNodes]
+  )
+  const routes = useMemo(
+    () =>
+      routeEdges(
+        cards,
+        visibleEdges.map(edge => ({
+          id: edge.id,
+          source: edge.source,
+          target: edge.target,
+          labelWidth: labelWidth(edgeTitle(edge, chinese))
+        })),
+        moving !== null
+      ),
+    [cards, chinese, moving, visibleEdges]
+  )
+
+  const isStrong = useCallback(
+    (edge: ConceptEdge): boolean =>
+      hovered !== null
+        ? [edge.id, edge.source, edge.target].includes(hovered)
+        : [edge.id, edge.source, edge.target].some(id => id === selectedEdgeId || id === selectedNodeIri),
+    [hovered, selectedEdgeId, selectedNodeIri]
+  )
+  const names = useMemo(
+    () =>
+      zoom < OVERVIEW_ZOOM
+        ? placeLabels(
+            cards,
+            routes,
+            visibleEdges.filter(isStrong).map(edge => ({ id: edge.id, width: (labelWidth(edgeTitle({ ...edge, minCount: null, maxCount: null }, chinese)) - 18) / zoom })),
+            17 / zoom
+          )
+        : new Map<string, Point>(),
+    [cards, chinese, isStrong, routes, visibleEdges, zoom]
+  )
 
   const flowEdges: ConceptFlowEdge[] = useMemo(
     () =>
@@ -508,24 +547,24 @@ export function ConceptTBoxCanvas({
         const route = routes.get(edge.id)
         if (!route) return []
         const selected = selectedEdgeId === edge.id
-        const strong = selected || edge.source === selectedNodeIri || edge.target === selectedNodeIri
+        const strong = isStrong(edge)
         const color = edgeColor(edge, strong, dark)
         return [{
           id: edge.id,
           source: edge.source,
           target: edge.target,
           type: 'conceptRelation' as const,
-          data: { edge, route, title: edgeTitle(edge, chinese), color, strong },
+          data: { edge, route, title: edgeTitle(edge, chinese), color, strong, faded: hovered !== null && !strong, scale: 1 / zoom, name: names.get(edge.id) },
           selected,
           markerEnd: {
             type: edge.edgeKind === 'SUBCLASS_OF' ? MarkerType.Arrow : MarkerType.ArrowClosed,
-            width: 18,
-            height: 18,
+            width: 13,
+            height: 13,
             color
           }
         }]
       }).sort((a, b) => Number(a.data.strong) - Number(b.data.strong)), // later lines are drawn on top
-    [chinese, dark, routes, selectedEdgeId, selectedNodeIri, visibleEdges]
+    [chinese, dark, hovered, isStrong, names, routes, selectedEdgeId, visibleEdges, zoom]
   )
 
   return (
@@ -543,6 +582,11 @@ export function ConceptTBoxCanvas({
         onConnect={handleConnect}
         onNodeClick={(_ev, node) => onSelectNode(node.id)}
         onEdgeClick={(_ev, edge) => onSelectEdge(edge.id)}
+        onNodeMouseEnter={(_ev, node) => setHovered(node.id)}
+        onNodeMouseLeave={() => setHovered(null)}
+        onEdgeMouseEnter={(_ev, edge) => setHovered(edge.id)}
+        onEdgeMouseLeave={() => setHovered(null)}
+        onMove={(_ev, viewport) => setZoom(Math.min(1, Math.round(viewport.zoom * 20) / 20))}
         onNodesChange={handleNodesChange}
         onNodeDragStop={(_ev, node) => {
           onNodeMoved(node.id, { x: Math.round(node.position.x), y: Math.round(node.position.y) })

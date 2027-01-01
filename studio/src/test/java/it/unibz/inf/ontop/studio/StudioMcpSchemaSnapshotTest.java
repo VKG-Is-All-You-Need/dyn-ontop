@@ -60,36 +60,39 @@ public class StudioMcpSchemaSnapshotTest {
         assertFalse("workspace_ontology_publish must never be exposed via MCP", names.contains("workspace_ontology_publish"));
         assertFalse("workspace_function_action_publish must never be exposed via MCP", names.contains("workspace_function_action_publish"));
         int total = names.size();
-        assertEquals("Expected 38 standard MCP tools", 38, total);
-        assertEquals("workspace_sources_list", names.get(total - 11));
-        assertEquals("workspace_source_catalog", names.get(total - 10));
-        assertEquals("workspace_source_sample", names.get(total - 9));
-        assertEquals("workspace_pipeline_list", names.get(total - 8));
-        assertEquals("workspace_pipeline_inspect", names.get(total - 7));
-        assertEquals("workspace_pipeline_propose", names.get(total - 6));
-        assertEquals("workspace_pipeline_extract", names.get(total - 5));
-        assertEquals("workspace_ontology_inspect", names.get(total - 4));
-        assertEquals("workspace_ontology_propose", names.get(total - 3));
-        assertEquals("workspace_function_action_inspect", names.get(total - 2));
-        assertEquals("workspace_function_action_propose", names.get(total - 1));
-        for (int i = total - 11; i < total - 6; i++) {
+        assertEquals("Expected 41 standard MCP tools", 41, total);
+        assertEquals("workspace_sources_list", names.get(total - 14));
+        assertEquals("workspace_source_catalog", names.get(total - 13));
+        assertEquals("workspace_source_sample", names.get(total - 12));
+        assertEquals("workspace_pipeline_list", names.get(total - 11));
+        assertEquals("workspace_pipeline_inspect", names.get(total - 10));
+        assertEquals("workspace_pipeline_propose", names.get(total - 9));
+        assertEquals("workspace_pipeline_extract", names.get(total - 8));
+        assertEquals("workspace_ontology_inspect", names.get(total - 7));
+        assertEquals("workspace_ontology_propose", names.get(total - 6));
+        assertEquals("workspace_function_action_inspect", names.get(total - 5));
+        assertEquals("workspace_function_action_propose", names.get(total - 4));
+        assertEquals("workspace_questions", names.get(total - 3));
+        assertEquals("workspace_question_save", names.get(total - 2));
+        assertEquals("workspace_materialize", names.get(total - 1));
+        for (int i = total - 14; i < total - 9; i++) {
             assertTrue("Read-only source/pipeline MCP tools must set readOnlyHint=true: " + names.get(i),
                     parsed.path("result").path("tools").get(i).path("annotations").path("readOnlyHint").asBoolean());
         }
         assertFalse("workspace_pipeline_propose stages a draft and must set readOnlyHint=false",
-                parsed.path("result").path("tools").get(total - 6).path("annotations").path("readOnlyHint").asBoolean());
+                parsed.path("result").path("tools").get(total - 9).path("annotations").path("readOnlyHint").asBoolean());
         assertFalse("workspace_pipeline_extract keeps facts for review and must set readOnlyHint=false",
-                parsed.path("result").path("tools").get(total - 5).path("annotations").path("readOnlyHint").asBoolean());
+                parsed.path("result").path("tools").get(total - 8).path("annotations").path("readOnlyHint").asBoolean());
         assertFalse("workspace_pipeline_extract must NOT be exposed to bot tools",
                 captureInitializeAndTools(project, data, true, null, null)[1].contains("workspace_pipeline_extract"));
         assertTrue("workspace_ontology_inspect must set readOnlyHint=true",
-                parsed.path("result").path("tools").get(total - 4).path("annotations").path("readOnlyHint").asBoolean());
+                parsed.path("result").path("tools").get(total - 7).path("annotations").path("readOnlyHint").asBoolean());
         assertFalse("workspace_ontology_propose stages a draft and must set readOnlyHint=false",
-                parsed.path("result").path("tools").get(total - 3).path("annotations").path("readOnlyHint").asBoolean());
+                parsed.path("result").path("tools").get(total - 6).path("annotations").path("readOnlyHint").asBoolean());
         assertTrue("workspace_function_action_inspect must set readOnlyHint=true",
-                parsed.path("result").path("tools").get(total - 2).path("annotations").path("readOnlyHint").asBoolean());
+                parsed.path("result").path("tools").get(total - 5).path("annotations").path("readOnlyHint").asBoolean());
         assertFalse("workspace_function_action_propose stages a draft and must set readOnlyHint=false",
-                parsed.path("result").path("tools").get(total - 1).path("annotations").path("readOnlyHint").asBoolean());
+                parsed.path("result").path("tools").get(total - 4).path("annotations").path("readOnlyHint").asBoolean());
 
         String standardDigest = sha256Hex(firstPair[1]);
         String[] botPair = captureInitializeAndTools(project, data, true, null, null);
@@ -121,7 +124,7 @@ public class StudioMcpSchemaSnapshotTest {
         // Verify all 5 SessionTools also obey provider-safe schema rules.
         String[] sessionPair = captureInitializeAndTools(project, data, false, project, uiSession);
         JsonNode sessionTools = JSON.readTree(sessionPair[1]).path("result").path("tools");
-        assertEquals("Expected 38 workspace + 5 session tools", 43, sessionTools.size());
+        assertEquals("Expected 41 workspace + 5 session tools", 46, sessionTools.size());
         for (JsonNode tool : sessionTools) {
             validateProviderSafeSchema(tool.path("name").asText(), tool.path("inputSchema"), "$");
         }
@@ -139,7 +142,7 @@ public class StudioMcpSchemaSnapshotTest {
         }
     }
 
-    private static final String EXPECTED_STANDARD_DIGEST = "0ccb804dcf025005ec7fdf9d6d76e64005e98a57f47b3104973e13135fbb2e6a";
+    private static final String EXPECTED_STANDARD_DIGEST = "044296bdfac034bf5dcf587fbc60e8f76cee672f5518e1c17f4a9dde0e9c5c0f";
     private static final String EXPECTED_BOT_DIGEST = "26d02e157c957f745a559d77e1f815e7e3c20bb7443ab5dcd312cb737fe57d26";
 
     private static void validateProviderSafeSchema(String toolName, JsonNode schema, String path) {

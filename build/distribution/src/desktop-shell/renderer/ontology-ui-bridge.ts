@@ -32,7 +32,7 @@ import {
 import type { Tab } from '../../../../shared/workspace-layout/tab-groups/tab-types'
 
 export type OntologyWorkbenchTab = 'graph' | 'modeler' | 'import' | 'query' | 'runtime' | 'config'
-export type OntologyWorkbenchModule = 'sources' | 'pipeline' | 'ontology' | 'actions'
+export type OntologyWorkbenchModule = 'sources' | 'pipeline' | 'ontology' | 'actions' | 'questions'
 
 export const ONTOLOGY_WORKBENCH_ENTITY_PREFIX = 'dyontop-workbench:'
 

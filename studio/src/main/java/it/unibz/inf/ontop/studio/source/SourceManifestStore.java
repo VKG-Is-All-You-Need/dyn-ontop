@@ -43,7 +43,7 @@ public final class SourceManifestStore {
             ".git", "node_modules", ".dyontop-studio", ".dyontop", "target", "build", "dist",
             ".venv", "venv", "__pycache__");
     private static final Set<String> SKIP_JSON_FILES = Set.of(
-            "dyontop.json", "dyontop-sources.json", "business.json", "package.json",
+            "dyontop.json", "dyontop-sources.json", "dyontop-questions.json", "business.json", "package.json",
             "package-lock.json", "tsconfig.json", "pnpm-lock.yaml");
 
     private static final Set<String> STRUCTURED_EXTS = Set.of("csv", "tsv", "parquet", "json", "jsonl", "ndjson");
@@ -227,6 +227,7 @@ public final class SourceManifestStore {
             String key = descriptor.kind().wireId();
             counts.put(key, counts.path(key).asInt(0) + 1);
         }
+        AttachedDatabases.describe(arr, projectRoot);
         return out;
     }
 

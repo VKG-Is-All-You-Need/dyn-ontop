@@ -199,7 +199,7 @@ final class StudioMcpSchemas {
                 req.add("pipeline-id");
                 break;
             case PIPELINE_PROPOSE:
-                addString(props, "pipeline-id", "Pipeline id returned by workspace_pipeline_list.");
+                addString(props, "pipeline-id", "Pipeline id returned by workspace_pipeline_list, or a new id together with a complete proposal to add a pipeline.");
                 props.set("proposal", pipelineProposalSchema());
                 addString(props, "save-as",
                         "Plain draft filename ending with .pipeline.draft.json or a bare slug such as 'draft' (auto-appends .pipeline.draft.json) inside .dyontop/pipelines/.");
@@ -209,6 +209,16 @@ final class StudioMcpSchemas {
                 addString(props, "pipeline-id", "Pipeline id with a document step.");
                 props.set("proposal", extractionSchema());
                 req.add("pipeline-id").add("proposal");
+                break;
+            case QUESTIONS:
+                addString(props, "question-id", "Run only this question. Leave it out to run all.");
+                break;
+            case QUESTION_SAVE:
+                props.set("proposal", questionsSchema());
+                req.add("proposal");
+                break;
+            case MATERIALIZE:
+                addString(props, "out", "File in the project, ending in .ttl, .nt, .rdf or .owl, optionally with .gz. Left out: .dyontop/exports/triples.ttl.");
                 break;
             case ONTOLOGY_INSPECT:
                 addEnumString(props, "view", "Ontology view to return (default summary).", ONTOLOGY_VIEWS);
@@ -324,6 +334,23 @@ final class StudioMcpSchemas {
                 "fromStatus", "toStatus")) {
             req.add(field);
         }
+        return obj;
+    }
+
+    private static ObjectNode questionsSchema() {
+        ObjectNode obj = closedObjectWithDescription("Changes to the test questions. Leave out the lists you do not need.");
+        ObjectNode p = (ObjectNode) obj.get("properties");
+        ObjectNode question = closedObjectWithDescription("One question a business user would ask.");
+        ObjectNode q = (ObjectNode) question.get("properties");
+        addString(q, "id", "Id of an existing question to replace; leave out for a new one.");
+        addString(q, "question", "The question in the user's language, for example: Which courses are full?");
+        addString(q, "query", "SELECT or ASK query that answers it, with its prefixes. At most 200 rows. "
+                + "Use fixed dates instead of NOW(), and ORDER BY together with LIMIT, so that the answer only changes when the data or the model does.");
+        ((ArrayNode) question.get("required")).add("question").add("query");
+        p.putObject("questions").put("type", "array").put("description", "Questions to add or replace.").set("items", question);
+        p.putObject("accept").put("type", "array").put("description", "Ids whose current answer is the right one from now on. Only when the user said so or the change was intended.")
+                .putObject("items").put("type", "string");
+        p.putObject("remove").put("type", "array").put("description", "Ids to delete.").putObject("items").put("type", "string");
         return obj;
     }
 

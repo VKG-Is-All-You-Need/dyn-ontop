@@ -257,11 +257,12 @@ public final class PipelineCommandHandler {
                                      String saveAs, Path dataDir) throws Exception {
         ObjectMapper mapper = StudioSourceSupport.json();
         String targetId = (pipelineId == null || pipelineId.isBlank()) ? PipelineStore.STARTER_ID : pipelineId;
-        PipelineStore.LoadedPipeline baseline = PipelineStore.load(projectRoot, targetId, mapper);
         ObjectNode proposalObj = StudioToolValidationException.coerceJsonObject(
                 proposalJson, "proposal", PipelineSpec.MAX_BYTES);
 
         boolean hasFull = proposalObj.has("nodes") || proposalObj.has("edges");
+        PipelineStore.LoadedPipeline baseline = hasFull ? PipelineStore.loadOrNew(projectRoot, targetId, mapper)
+                : PipelineStore.load(projectRoot, targetId, mapper);
         boolean hasPatch = proposalObj.has("upsertNodes") || proposalObj.has("removeNodeIds")
                 || proposalObj.has("upsertEdges") || proposalObj.has("removeEdgeIds");
         if (hasFull && hasPatch) {
@@ -643,7 +644,9 @@ public final class PipelineCommandHandler {
         String shapesRel = request.path("shapesPath").asText("shapes.ttl");
         String shapesContent = preview.path("shapesTurtle").asText("");
         // The project's own shapes are edited on the model page, never replaced by generated ones.
-        if (shapesRel.equals(bound.path("shapes").asText(""))) shapesContent = "";
+        if (!bound.path("shapes").asText("").isEmpty() && (!request.has("shapesPath") || shapesRel.equals(bound.path("shapes").asText("")))) {
+            shapesContent = "";
+        }
 
         boolean updateManifest = request.path("updateProjectConfig").asBoolean(true);
         // Reviewed facts can be added on their own, without loading the tables of the same pipeline.
@@ -760,7 +763,7 @@ public final class PipelineCommandHandler {
             if (hasJdbc && hasMapping && !factsOnly) {
                 candidateDraft.withObjectProperty("documents").put("lenses", lensesContent);
                 try {
-                    ObjectNode validated = StudioSourceSupport.runOntopOperation(candidateDraft, "validate", "", dataDir);
+                    ObjectNode validated = StudioSourceSupport.runOntopOperation(root, candidateDraft, "validate", "", dataDir);
                     lensesCompatible = validated.path("ok").asBoolean(false);
                 } catch (Exception ignored) {
                     lensesCompatible = false;

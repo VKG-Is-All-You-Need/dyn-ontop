@@ -19,11 +19,12 @@ const PARTS = {
   'source-catalog': ['files'],
   'source-sample': ['files'],
   'source-usage': ['files', 'pipelines', 'modeler'],
+  questions: ['files', 'actions'],
   graph: ['files'],
   object: ['files'],
   neighbors: ['files']
 };
-const FROM_DATABASE = new Set(['modeler-catalog', 'graph', 'object', 'neighbors']);
+const FROM_DATABASE = new Set(['modeler-catalog', 'questions', 'graph', 'object', 'neighbors']);
 
 async function stamp(path) {
   const info = await lstat(path, { bigint: true }).catch(() => null);

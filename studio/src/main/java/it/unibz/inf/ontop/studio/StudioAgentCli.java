@@ -1,5 +1,6 @@
 package it.unibz.inf.ontop.studio;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
@@ -8,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 
 import static it.unibz.inf.ontop.studio.StudioRuntime.JSON;
@@ -15,6 +17,10 @@ import static it.unibz.inf.ontop.studio.StudioWorkspaceTools.required;
 
 /** Thin entry point for the command-line workspace client. Existing Ontop commands stay in their launcher. */
 public final class StudioAgentCli {
+    /** Commands that take a JSON request on standard input, with its largest size. */
+    private static final Map<String, Integer> PROJECT_REQUEST_BYTES = Map.of(
+            "project-ontology", 2 * StudioWorkspace.MAX_BYTES, "project-modeler", 2 * StudioWorkspace.MAX_BYTES,
+            "project-actions", 2 * StudioWorkspace.MAX_BYTES, "project-pipeline", 512 * 1024, "project-sources", 256 * 1024);
     private static final Set<String> CONTEXT = Set.of("project", "workspace", "endpoint", "import-dir");
 
     private StudioAgentCli() {}
@@ -49,6 +55,11 @@ public final class StudioAgentCli {
                 }
                 break;
             }
+            // Ontop says here what is wrong with the mapping or the ontology.
+            if (cursor.getClass().getName().startsWith("it.unibz.inf.ontop.exception.")) {
+                String reason = StudioToolValidationException.sanitizeSqlMessage(cursor.getMessage());
+                if (!reason.isBlank()) return "The mapping cannot be used: " + reason;
+            }
             cursor = cursor.getCause();
         }
         return "The workspace operation failed (" + failure.getClass().getSimpleName() + ").";
@@ -78,39 +89,17 @@ public final class StudioAgentCli {
         if (args[0].equals("agent")) return agent(command, args, output);
         if (!args[0].equals("workspace")) throw new IllegalArgumentException("Choose an agent or workspace command.");
         if (command.equals("capabilities")) return print(output, StudioWorkspaceTools.capabilities());
-        if (command.equals("project-ontology")) {
+        if (PROJECT_REQUEST_BYTES.containsKey(command)) {
             var input = options(args, Set.of("project"));
-            byte[] request = System.in.readNBytes(2 * StudioWorkspace.MAX_BYTES + 1);
-            if (request.length > 2 * StudioWorkspace.MAX_BYTES) throw new IOException("The ontology request is too large");
-            return print(output, StudioProjectOntology.command(Path.of(required(input, "project")), JSON.readTree(request)));
+            int limit = PROJECT_REQUEST_BYTES.get(command);
+            byte[] request = System.in.readNBytes(limit + 1);
+            if (request.length > limit) throw new IOException("The request is too large");
+            return print(output, projectCommand(command, Path.of(required(input, "project")), JSON.readTree(request)));
         }
-        if (command.equals("project-sources")) {
+        if (command.equals("serve")) {
             var input = options(args, Set.of("project"));
-            byte[] request = System.in.readNBytes(256 * 1024 + 1);
-            if (request.length > 256 * 1024) throw new IOException("The data sources request is too large");
-            var registry = it.unibz.inf.ontop.studio.source.DataSourceRegistry.createDefault(StudioMain.dataDirectory());
-            return print(output, registry.handleCommand(Path.of(required(input, "project")), JSON.readTree(request)));
-        }
-        if (command.equals("project-pipeline")) {
-            var input = options(args, Set.of("project"));
-            byte[] request = System.in.readNBytes(512 * 1024 + 1);
-            if (request.length > 512 * 1024) throw new IOException("The pipeline request is too large");
-            return print(output, it.unibz.inf.ontop.studio.datawindow.PipelineCommandHandler.handleCommand(
-                    Path.of(required(input, "project")), JSON.readTree(request), StudioMain.dataDirectory()));
-        }
-        if (command.equals("project-modeler")) {
-            var input = options(args, Set.of("project"));
-            byte[] request = System.in.readNBytes(2 * StudioWorkspace.MAX_BYTES + 1);
-            if (request.length > 2 * StudioWorkspace.MAX_BYTES) throw new IOException("The modeler request is too large");
-            return print(output, it.unibz.inf.ontop.studio.modeler.ModelerCommandHandler.handleCommand(
-                    Path.of(required(input, "project")), JSON.readTree(request), StudioMain.dataDirectory()));
-        }
-        if (command.equals("project-actions")) {
-            var input = options(args, Set.of("project"));
-            byte[] request = System.in.readNBytes(2 * StudioWorkspace.MAX_BYTES + 1);
-            if (request.length > 2 * StudioWorkspace.MAX_BYTES) throw new IOException("The functions/actions request is too large");
-            return print(output, it.unibz.inf.ontop.studio.function.FunctionActionCommandHandler.handleCommand(
-                    Path.of(required(input, "project")), JSON.readTree(request), StudioMain.dataDirectory()));
+            StudioEngineServer.serve(Path.of(required(input, "project")), System.in, output);
+            return 0;
         }
         var tool = StudioWorkspaceTools.Tool.command(command);
         var allowed = new HashSet<>(CONTEXT);
@@ -119,6 +108,31 @@ public final class StudioAgentCli {
         try (var workspace = context(input, StudioWorkspaceTools.actionService(tool) || tool.canStartUnbound())) {
             return print(output, workspace.run(tool, input));
         }
+    }
+
+    static ObjectNode projectCommand(String command, Path project, JsonNode request) throws Exception {
+        Path data = StudioMain.dataDirectory();
+        switch (command) {
+            case "project-ontology": return StudioProjectOntology.command(project, request);
+            case "project-sources":
+                return it.unibz.inf.ontop.studio.source.DataSourceRegistry.createDefault(data).handleCommand(project, request);
+            case "project-pipeline":
+                return it.unibz.inf.ontop.studio.datawindow.PipelineCommandHandler.handleCommand(project, request, data);
+            case "project-modeler": return it.unibz.inf.ontop.studio.modeler.ModelerCommandHandler.handleCommand(project, request, data);
+            case "project-actions":
+                return it.unibz.inf.ontop.studio.function.FunctionActionCommandHandler.handleCommand(project, request, data);
+            default: throw new IllegalArgumentException("Unknown project command.");
+        }
+    }
+
+    /** A project session that reads the project again before each command. */
+    static StudioWorkspaceTools openProject(Path project) throws Exception {
+        return context(JSON.createObjectNode().put("project", project.toString()), false);
+    }
+
+    /** Parses the options of one workspace command, without the options that select the workspace. */
+    static ObjectNode toolInput(StudioWorkspaceTools.Tool tool, String[] args) throws IOException {
+        return options(args, new HashSet<>(tool.arguments));
     }
 
     private static int agent(String command, String[] args, PrintStream output) throws Exception {
@@ -263,6 +277,7 @@ public final class StudioAgentCli {
         }
         Path archive = null;
         ObjectNode saved = null;
+        StudioWorkspaceTools.Source source = null;
         if (input.has("workspace")) archive = Path.of(required(input, "workspace"));
         Path importDirectory = input.has("import-dir") ? StudioAgentProject.root(Path.of(required(input, "import-dir"))) : null;
         if (archive == null && !input.has("jdbc-file") && (!optional || input.has("project"))) {
@@ -270,6 +285,7 @@ public final class StudioAgentCli {
             var ontology = input.has("project") ? StudioProjectOntology.open(selected) : null;
             if (ontology != null && ontology.configured()) {
                 saved = ontology.draft();
+                source = () -> StudioWorkspaceTools.withPassword(StudioProjectOntology.open(selected).draft(), System.getenv("DYONTOP_JDBC_PASSWORD"));
             } else {
                 var history = StudioAgentHistory.find(selected);
                 if (history != null) saved = history.draft("latest");
@@ -284,7 +300,7 @@ public final class StudioAgentCli {
         String endpoint = input.path("endpoint").asText("");
         Path sourcesRoot = input.has("project") ? project(input) : importDirectory;
         return new StudioWorkspaceTools(draft, endpoint, System.getenv("DYONTOP_ACTION_TOKEN"), bundle(),
-                importDirectory, password, StudioMain.dataDirectory(), sourcesRoot);
+                importDirectory, password, StudioMain.dataDirectory(), sourcesRoot).follow(source);
     }
 
     private static Path bundle() throws java.net.URISyntaxException {

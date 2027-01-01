@@ -67,7 +67,7 @@ export function OntologyModelerPane({
   chinese: boolean
   graphAvailable: boolean
   onSendCapsule?: (capsule: WorkbenchContextCapsule, instruction: string) => Promise<void>
-  onExploreInstances: (label: string) => void
+  onExploreInstances: (iri: string, label: string) => void
 }): React.JSX.Element {
   const t = useCallback((en: string, zh: string): string => (chinese ? zh : en), [chinese])
   const rootRef = useRef<HTMLDivElement | null>(null)

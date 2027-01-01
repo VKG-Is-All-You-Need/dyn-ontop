@@ -2,6 +2,10 @@ package it.unibz.inf.ontop.studio;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
+import com.google.common.hash.Hashing;
+import com.google.common.io.BaseEncoding;
+import it.unibz.inf.ontop.studio.source.AttachedDatabases;
 
 import java.io.IOException;
 import java.io.StringReader;
@@ -12,12 +16,15 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.TreeSet;
 
 import static it.unibz.inf.ontop.studio.StudioRuntime.JSON;
 
@@ -114,7 +121,29 @@ final class StudioProjectOntology {
                 .put("revision", revision(manifest))
                 .put("graphAvailable", history != null || configuration.has("workspace")
                         || Set.of("ontology", "mapping", "facts").stream().anyMatch(configuration.path("files")::has))
+                .put("hasActions", !content("definitions").isBlank())
+                .put("databaseServer", databaseServer())
                 .set("config", configuration);
+    }
+
+    /** Whether the project's own database is a server, which may ask for a password, and not a local file. */
+    private boolean databaseServer() {
+        var settings = new Properties();
+        try (var reader = new StringReader(content("jdbc"))) {
+            settings.load(reader);
+        } catch (IOException | IllegalArgumentException e) {
+            return false;
+        }
+        return settings.getProperty("jdbc.url", "").strip().matches("(?i)jdbc:(?!duckdb:|sqlite:|h2:).+");
+    }
+
+    /** The text of a configuration file, or "" when it is missing or cannot be read. */
+    private String content(String role) {
+        try {
+            return readFile(role).path("content").asText();
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     private ObjectNode save(JsonNode input, String expected) throws Exception {
@@ -238,11 +267,39 @@ final class StudioProjectOntology {
             }
             if (file != null) settings.setProperty(entry.getKey(), file.toString());
         }
-        Path target = StudioAgentProject.root(directory).resolve("deployment.properties");
+        Path folder = StudioAgentProject.root(directory);
+        var result = JSON.createObjectNode().put("ok", true);
+        String mapping = settings.getProperty("obda.file", "");
+        if (mapping.endsWith(".obda")) {
+            String text = decode(StudioAgentProject.read(Path.of(mapping), StudioWorkspace.MAX_BYTES));
+            String own = AttachedDatabases.mappingOf(root, settings.getProperty("jdbc.url", ""), text);
+            if (!own.equals(text)) {
+                settings.setProperty("obda.file", Files.writeString(folder.resolve("read.obda"), own).toString());
+            }
+        }
+        String alias = AttachedDatabases.passwordAlias(root, settings.getProperty("jdbc.url", ""));
+        if (!alias.isEmpty()) result.put("passwordAlias", alias);
+        // Without an identity file this is a trial on this computer: one caller who may run every Action.
+        String tenant = settings.getProperty("trial.tenant", "").strip();
+        if (!settings.containsKey("identities.file") && !tenant.isEmpty()) {
+            var roles = new TreeSet<>(List.of("action_history"));
+            Path writes = Path.of(settings.getProperty("action-mappings.file"));
+            new YAMLMapper().readTree(Files.readAllBytes(writes)).path("policies")
+                    .forEach(policy -> policy.path("roles").forEach(role -> roles.add(role.asText())));
+            byte[] random = new byte[32];
+            new SecureRandom().nextBytes(random);
+            String token = BaseEncoding.base16().lowerCase().encode(random);
+            String digest = Hashing.sha256().hashString(token, StandardCharsets.UTF_8).toString();
+            settings.setProperty("identities.file", Files.writeString(folder.resolve("identities.properties"),
+                    digest + "=" + tenant + "|studio|" + String.join(",", roles) + "\n").toString());
+            result.put("token", token);
+        }
+        settings.remove("trial.tenant");
+        Path target = folder.resolve("deployment.properties");
         try (var output = Files.newOutputStream(target, java.nio.file.StandardOpenOption.CREATE_NEW)) {
             settings.store(output, null);
         }
-        return JSON.createObjectNode().put("ok", true).put("deployment", target.toString());
+        return result.put("deployment", target.toString());
     }
 
     private Path fileFor(String role) throws IOException {

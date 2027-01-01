@@ -78,6 +78,15 @@ the successful draft for subsequent exploration.
   `plan --file query.rq` to inspect the SQL and `validate` to check the project.
 - `dyontop workspace tables` shows credential-free JDBC table metadata.
 
+When you answer a question about the data, show the final SPARQL below the answer and
+name the data sources, functions and Actions that the query result lists under `uses`.
+A query never runs an Action. Classes and properties under `uses.missing` have no data yet.
+
+`dyontop workspace questions` runs the project's saved test questions and reports the
+answers that changed. Run it after changing the ontology, mappings or data. Save a
+question the user cares about with `question-save --proposal JSON`, for example
+`{"questions":[{"question":"How many orders are open?","query":"PREFIX ..."}]}`.
+
 ## Design a change
 
 Use `dyontop workspace build-vkg --help`, `edit-model --help`, or
